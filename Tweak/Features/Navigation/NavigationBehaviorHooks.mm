@@ -87,8 +87,11 @@ static IMP YTKACEStatusOriginal(id receiver, SEL selector) {
     return NULL;
 }
 
+BOOL YTKACEDuoStatusBarShouldHide(void);
+
 static BOOL YTKACEPrefersStatusHidden(id receiver, SEL selector) {
-    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Navigation.StatusBarHidden")) {
+    if (YTKACEFeatureEnabled(@"YTKACE.Preference.Navigation.StatusBarHidden") ||
+        YTKACEDuoStatusBarShouldHide()) {
         return YES;
     }
     NSString *name = NSStringFromClass([receiver class]).lowercaseString;

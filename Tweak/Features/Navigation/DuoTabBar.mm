@@ -112,9 +112,13 @@ static void YTKACELogDuoDecision(UIView *bar, NSString *decision) {
                    NSStringFromClass(bar.window.class), NSStringFromCGRect(bar.window.bounds));
 }
 
+BOOL YTKACEDuoWatchExpanded(void);
+
 static void YTKACEUpdateDuoTabs(UIView *bar) {
     BOOL enabled = YTKACEFeatureEnabled(YTKACEDuoNativeTabBarKey);
-    BOOL showing = DUOViewShowing(bar);
+    // The open watch page covers YouTube's bar without moving or hiding it
+    // (always so with forced glass), but the system bar sits above the app.
+    BOOL showing = DUOViewShowing(bar) && !YTKACEDuoWatchExpanded();
     NSArray<UIView *> *items = enabled && showing ? YTKACEBarItems(bar) : @[];
     NSInteger edge = DUOVerticalBarEdge(bar.window);
     // Unfolded portrait has no vertical bar; on a Duo the system's floating
@@ -196,6 +200,13 @@ static void YTKACEFloatingLayout(UIView *self, SEL _cmd) {
 static void YTKACEFloatingMoveToWindow(UIView *self, SEL _cmd) {
     if (YTKACEOrigFloatingMoveToWindow) ((void (*)(id, SEL))YTKACEOrigFloatingMoveToWindow)(self, _cmd);
     YTKACEScheduleDuoTabs(self);
+}
+
+// Called from DuoStatusBar.mm when the watch page opens or closes, which does
+// not lay out YouTube's bar.
+void YTKACEDuoTabsRefresh(void) {
+    UIView *bar = YTKACEDuoBar;
+    if (bar != nil) YTKACEScheduleDuoTabs(bar);
 }
 
 // Called from TabBarHooks.mm's setSelected: hook (a method is hooked once).
