@@ -29,6 +29,8 @@ static __weak UIViewController *YTKACELastWatch;
 static long long YTKACELastWatchLayout;
 static BOOL YTKACEStatusHidden;
 static CFTimeInterval YTKACECollapseTime;
+// Whether the vertical bar is turned off for the watch page (see YTKACESetVerticalBarOff).
+static BOOL YTKACEVerticalBarOff;
 // Top-right player buttons moved clear of the camera (see YTKACEDuoKeepTopRowClear).
 static NSHashTable<UIView *> *YTKACEShiftedTopRows;
 // The layout before a transition that YouTube may still cancel (a drag let go).
@@ -142,8 +144,34 @@ NSInteger YTKACEDuoColumnScope(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
 }
 
+// With the vertical bar off the closed screen keeps an 82 pt band along the top for
+// the camera, even with the status bar hidden, which left the video sitting low.
+// The watch page's views read a top inset of 0, so the video runs up to the top
+// edge (under the camera). The player's own controls keep the band, so its top row
+// (autoplay, cast, captions, settings) stays clear of the camera.
+static BOOL YTKACEInPlayerControls(UIView *view) {
+    for (UIView *current = view; current != nil; current = current.superview) {
+        NSString *name = NSStringFromClass(current.class);
+        if ([name containsString:@"PlayerOverlay"] || [name containsString:@"ControlsOverlay"]) return YES;
+        if ([name isEqualToString:@"YTPlayerView"]) return NO;
+    }
+    return NO;
+}
+
+static UIEdgeInsets YTKACETopForWatchPage(UIView *view, UIEdgeInsets insets) {
+    if (!YTKACEVerticalBarOff || insets.top <= 0.0) return insets;
+    UIViewController *watch = YTKACELastWatch;
+    UIView *root = watch.isViewLoaded ? watch.view : nil;
+    if (root == nil || view.window == nil || view.window != root.window) return insets;
+    if (view != root && ![view isDescendantOfView:root]) return insets;
+    if (YTKACEInPlayerControls(view)) return insets;
+    insets.top = 0.0;
+    return insets;
+}
+
 static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
+    if (YTKACEVerticalBarOff && ![self isKindOfClass:UIWindow.class]) return YTKACETopForWatchPage(self, insets);
     if (YTKACEReclaimedEdge == 0) return insets;
     BOOL isWindow = [self isKindOfClass:UIWindow.class];
     UIWindow *window = isWindow ? (UIWindow *)self : self.window;
@@ -244,7 +272,6 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
 // a fullscreen video player as the case for it. While the watch page is open on the
 // closed screen, every view controller in the app answers Disabled (the preference
 // flows up to the window, or to the nearest presentation, such as a sheet).
-static BOOL YTKACEVerticalBarOff;
 static IMP YTKACEOrigVerticalBarBehavior;
 
 static NSInteger YTKACEVerticalBarBehavior(UIViewController *self, SEL _cmd) {
@@ -281,6 +308,23 @@ static void YTKACESetVerticalBarOff(UIWindow *window, BOOL off) {
         }
     }
     YTKACEDuoTabsRefresh();
+    // YouTube keeps the watch page laid out for the old width when the system changes
+    // the safe area under it (closing the Duo with the watch page open left the column
+    // empty until the page was reopened). Lay it out again once the change is in, and
+    // again after the system's animation.
+    UIViewController *watch = YTKACELastWatch;
+    UIView *root = watch.isViewLoaded ? watch.view : nil;
+    if (root == nil) return;
+    YTKACENotifySafeArea(root);
+    __weak UIView *weakRoot = root;
+    for (NSNumber *delay in @[@0.05, @0.45]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *strong = weakRoot;
+            if (strong == nil || strong.window == nil) return;
+            YTKACENotifySafeArea(strong);
+            [strong layoutIfNeeded];
+        });
+    }
 }
 
 static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
