@@ -109,11 +109,35 @@ static NSInteger YTKACEReclaimedEdge;
 static __weak UIWindow *YTKACEReclaimWindow;
 static IMP YTKACEOrigSafeAreaInsets;
 
+// Which views get the column: the window itself (YouTube's panels read the window's
+// safe area) and the watch page's own views. The pages under it (Home, Library) keep
+// theirs, so closing the watch page into the miniplayer doesn't lay them out again.
+// The player's top row (pause toggle, cast, captions, settings) keeps it too, so it
+// stays clear of the camera.
+static __weak UIView *YTKACEReclaimRoot;
+
+static BOOL YTKACEInPlayerTopRow(UIView *view, UIWindow *window) {
+    BOOL overlay = NO;
+    for (UIView *current = view.superview; current != nil; current = current.superview) {
+        if ([NSStringFromClass(current.class) containsString:@"PlayerOverlay"]) { overlay = YES; break; }
+    }
+    if (!overlay && ![NSStringFromClass(view.class) containsString:@"PlayerOverlay"]) return NO;
+    CGRect frame = [view convertRect:view.bounds toView:window];
+    // A row along the top, not the whole overlay.
+    return CGRectGetMinY(frame) < 60.0 && CGRectGetHeight(frame) < 120.0;
+}
+
 static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
     if (YTKACEReclaimedEdge == 0) return insets;
-    UIWindow *window = [self isKindOfClass:UIWindow.class] ? (UIWindow *)self : self.window;
+    BOOL isWindow = [self isKindOfClass:UIWindow.class];
+    UIWindow *window = isWindow ? (UIWindow *)self : self.window;
     if (window == nil || window != YTKACEReclaimWindow) return insets;
+    if (!isWindow) {
+        UIView *root = YTKACEReclaimRoot;
+        if (root == nil || ![self isDescendantOfView:root]) return insets;
+        if (YTKACEInPlayerTopRow(self, window)) return insets;
+    }
     if (YTKACEReclaimedEdge == 2) insets.right = MAX(0.0, insets.right - DUOVerticalBarColumnWidth);
     else insets.left = MAX(0.0, insets.left - DUOVerticalBarColumnWidth);
     return insets;
@@ -139,12 +163,19 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
     if (edge == YTKACEReclaimedEdge && (edge == 0 || window == YTKACEReclaimWindow)) return;
     UIWindow *target = window ?: YTKACEReclaimWindow;
     YTKACEDebugLog(@"duo-status", @"column edge=%ld (was %ld)", (long)edge, (long)YTKACEReclaimedEdge);
+    UIView *root = watch.isViewLoaded ? watch.view : nil;
     void (^apply)(void) = ^{
         YTKACEReclaimedEdge = edge;
         YTKACEReclaimWindow = edge != 0 ? window : nil;
+        if (edge != 0) YTKACEReclaimRoot = root;
         if (target == nil) return;
-        YTKACENotifySafeArea(target);
-        [target layoutIfNeeded];
+        // Only the watch page lays out again; the pages under it are left alone.
+        [target safeAreaInsetsDidChange];
+        if (root != nil) {
+            YTKACENotifySafeArea(root);
+            [root layoutIfNeeded];
+        }
+        if (edge == 0) YTKACEReclaimRoot = nil;
     };
     if (coordinator != nil) {
         [coordinator animateAlongsideTransition:^(__unused id context) { apply(); } completion:nil];
@@ -249,8 +280,32 @@ static BOOL YTKACEWatchStatusHidden(UIViewController *self, SEL _cmd) {
     return ((BOOL (*)(id, SEL))YTKACEOrigWatchStatusHidden)(self, _cmd);
 }
 
+// A sheet over the watch page (the player's settings) answered "status bar shown"
+// while the watch page answered "hidden": every sheet layout flipped the status bar,
+// which laid the sheet out again, until iOS killed the app as frozen. While the
+// status bar is hidden for the watch page, sheets and cards over it agree.
+static NSMutableDictionary<NSString *, NSValue *> *YTKACESheetStatusOriginals;
+
+static BOOL YTKACESheetStatusHidden(UIViewController *self, SEL _cmd) {
+    if (YTKACEStatusHidden) return YES;
+    for (Class cls = object_getClass(self); cls != Nil; cls = class_getSuperclass(cls)) {
+        NSValue *value = YTKACESheetStatusOriginals[NSStringFromClass(cls)];
+        if (value != nil) return ((BOOL (*)(id, SEL))value.pointerValue)(self, _cmd);
+    }
+    return NO;
+}
+
 void YTKACEInstallDuoStatusBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACESheetStatusOriginals = [NSMutableDictionary dictionary];
+    for (NSString *name in @[@"YTBottomSheetController", @"YTContextualSheetViewController",
+                             @"YTPopoverViewController"]) {
+        IMP original = NULL;
+        if (YTKACEInstallInstanceHook(name, @"prefersStatusBarHidden",
+                                      (IMP)YTKACESheetStatusHidden, &original) && original != NULL) {
+            YTKACESheetStatusOriginals[name] = [NSValue valueWithPointer:(const void *)original];
+        }
+    }
     YTKACEInstallInstanceHook(@"UIView", @"safeAreaInsets",
                               (IMP)YTKACESafeAreaInsets, &YTKACEOrigSafeAreaInsets);
     YTKACEInstallInstanceHook(@"YTWatchLayerViewController", @"prefersStatusBarHidden",
