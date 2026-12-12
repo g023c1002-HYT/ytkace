@@ -44,7 +44,7 @@ void YTKACEDuoStatusBarWillTransition(UIViewController *watch, CGSize size,
     YTKACETransitionSize = size;
     if (YTKACELastWatch == nil) YTKACELastWatch = watch;
     YTKACEUpdateDuoStatusBarAnimated(YTKACELastWatch, coordinator);
-    void (^finish)(id) = ^(id context) {
+    void (^finish)(id) = ^(__unused id context) {
         YTKACETransitionSize = CGSizeZero;
         UIViewController *current = YTKACELastWatch;
         if (current != nil) YTKACEUpdateDuoStatusBarAnimated(current, nil);
@@ -92,7 +92,7 @@ static void YTKACERefreshStatusBar(UIViewController *watch, id<UIViewControllerT
         }
     };
     if (coordinator != nil) {
-        [coordinator animateAlongsideTransition:^(id context) { update(); } completion:nil];
+        [coordinator animateAlongsideTransition:^(__unused id context) { update(); } completion:nil];
     } else {
         [UIView animateWithDuration:0.2 animations:update];
     }
@@ -116,7 +116,7 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
         [watch.view layoutIfNeeded];
     };
     if (coordinator != nil) {
-        [coordinator animateAlongsideTransition:^(id context) { apply(); } completion:nil];
+        [coordinator animateAlongsideTransition:^(__unused id context) { apply(); } completion:nil];
     } else if (watch.view.window != nil) {
         [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
                             options:UIViewAnimationOptionBeginFromCurrentState animations:apply completion:nil];
