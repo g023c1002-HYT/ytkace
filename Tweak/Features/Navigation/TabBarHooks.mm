@@ -2205,7 +2205,15 @@ static BOOL YTKACEShortsOnScreen(UIView *bar) {
     return selected != nil && [YTKACEPivotItemIdentifier(selected) isEqualToString:@"FEshorts"];
 }
 
+// For the iPhone Duo's system tab bar (DuoTabBar.mm): the Shorts look, and a fresh look
+// whenever a Short comes or goes.
+void YTKACEDuoTabsRefresh(void);
+BOOL YTKACEDuoShortsOnScreen(UIView *bar) {
+    return YTKACEShortsOnScreen(bar);
+}
+
 static void YTKACERefreshBarForShorts(void) {
+    YTKACEDuoTabsRefresh();
     UIView *bar = YTKACEMinimizeBar;
     [bar setNeedsLayout];
     [bar layoutIfNeeded];

@@ -119,6 +119,7 @@ BOOL YTKACEDuoWatchCollapsedRecently(void);
 // moving it, so the bar still counted as showing and the system bar stayed up over
 // the search screen (until a rotation happened to move YouTube's bar).
 static __weak UIViewController *YTKACEDuoSearch;
+BOOL YTKACEDuoShortsOnScreen(UIView *bar);
 
 static BOOL YTKACEDuoSearchShowing(UIWindow *window) {
     UIViewController *search = YTKACEDuoSearch;
@@ -131,7 +132,51 @@ static BOOL YTKACEDuoSearchShowing(UIWindow *window) {
 // front of the sheet and could be tapped while the sheet stayed up. It goes away
 // while anything is presented, except the menus and cards that open from a button
 // (YouTube's contextual cards, popovers, YTKACE's hidden cards under native menus).
+// YouTube's own sheets (Now Playing while casting, the Shorts comments, the
+// companion sheet) are engagement panels laid over the app's screen, not presented
+// view controllers, so they're followed directly.
+static NSHashTable<UIView *> *YTKACEDuoPanels;
+
+static BOOL YTKACEDuoPanelShowing(UIWindow *window) {
+    for (UIView *panel in YTKACEDuoPanels.allObjects) {
+        if (panel.window == nil || panel.window != window) continue;
+        if (CGRectGetHeight(panel.bounds) < 80.0) continue;
+        if (DUOViewShowing(panel)) return YES;
+    }
+    return NO;
+}
+
+// Anything UIKit puts in the window beside the app's own screen (a presentation's
+// container, from whichever view controller presented it) that is big and visible.
+static BOOL YTKACEDuoWindowOverlay(UIWindow *window) {
+    UIView *rootView = window.rootViewController.viewIfLoaded;
+    CGFloat area = CGRectGetWidth(window.bounds) * CGRectGetHeight(window.bounds);
+    if (rootView == nil || area <= 0.0) return NO;
+    for (UIView *sub in window.subviews) {
+        if (sub == rootView || [rootView isDescendantOfView:sub] || sub.hidden || sub.alpha < 0.01) continue;
+        if (![NSStringFromClass(sub.class) containsString:@"TransitionView"]) continue;
+        for (UIView *content in sub.subviews) {
+            if (content.hidden || content.alpha < 0.01) continue;
+            CGRect frame = [content convertRect:content.bounds toView:window];
+            if (CGRectGetWidth(frame) * CGRectGetHeight(frame) < area * 0.2) continue;
+            // YTKACE's hidden card under a native menu, YouTube's small cards.
+            BOOL card = NO;
+            for (UIResponder *r = content; r != nil; r = r.nextResponder) {
+                if ([r isKindOfClass:UIViewController.class]) {
+                    NSString *name = NSStringFromClass(r.class);
+                    card = [name containsString:@"Contextual"] || [name containsString:@"Popover"] ||
+                        [r isKindOfClass:UIAlertController.class];
+                    break;
+                }
+            }
+            if (!card) return YES;
+        }
+    }
+    return NO;
+}
+
 static BOOL YTKACEDuoCoveredByPresentation(UIWindow *window) {
+    if (YTKACEDuoPanelShowing(window) || YTKACEDuoWindowOverlay(window)) return YES;
     static Class contextual, popover;
     if (contextual == Nil) contextual = NSClassFromString(@"YTContextualSheetViewController");
     if (popover == Nil) popover = NSClassFromString(@"YTPopoverViewController");
@@ -220,6 +265,10 @@ static void YTKACEUpdateDuoTabs(UIView *bar) {
         [YTKACEDuoItems addPointer:(__bridge void *)item];
     }
     YTKACEDuoTabs.showsBottomBar = bottomBar;
+    // Shorts are dark whatever the system's appearance; so is the glass bar over them.
+    UIUserInterfaceStyle style = YTKACEDuoShortsOnScreen(bar) ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
+    UIView *host = YTKACEDuoTabs.hostView;
+    if (host != nil && host.overrideUserInterfaceStyle != style) host.overrideUserInterfaceStyle = style;
     BOOL shown = [YTKACEDuoTabs showTabs:tabs selectedIndex:selectedIndex inWindow:bar.window];
     YTKACELogDuoDecision(bar, [NSString stringWithFormat:@"%@: %lu tabs, edge=%ld",
                                shown ? @"system bar" : @"youtube column (system bar refused)",
@@ -361,8 +410,33 @@ static void YTKACEVCDidDisappear(UIViewController *self, SEL _cmd, BOOL animated
     YTKACEDuoPresentationChanged(self);
 }
 
+static IMP YTKACEOrigPanelLayout, YTKACEOrigPanelMoveToWindow;
+
+static void YTKACEDuoPanelChanged(UIView *panel) {
+    if (YTKACEDuoPanels == nil) YTKACEDuoPanels = [NSHashTable weakObjectsHashTable];
+    if (panel.window != nil) [YTKACEDuoPanels addObject:panel];
+    UIView *bar = YTKACEDuoBar;
+    if (bar == nil) return;
+    if (YTKACEDuoPanelShowing(bar.window)) [YTKACEDuoTabs hide];
+    YTKACEScheduleDuoTabs(bar);
+}
+
+static void YTKACEPanelLayout(UIView *self, SEL _cmd) {
+    ((void (*)(id, SEL))YTKACEOrigPanelLayout)(self, _cmd);
+    YTKACEDuoPanelChanged(self);
+}
+
+static void YTKACEPanelMoveToWindow(UIView *self, SEL _cmd) {
+    if (YTKACEOrigPanelMoveToWindow != NULL) ((void (*)(id, SEL))YTKACEOrigPanelMoveToWindow)(self, _cmd);
+    YTKACEDuoPanelChanged(self);
+}
+
 void YTKACEInstallDuoTabBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACEInstallInstanceHook(@"YTEngagementPanelView", @"layoutSubviews",
+                              (IMP)YTKACEPanelLayout, &YTKACEOrigPanelLayout);
+    YTKACEInstallInstanceHook(@"YTEngagementPanelView", @"didMoveToWindow",
+                              (IMP)YTKACEPanelMoveToWindow, &YTKACEOrigPanelMoveToWindow);
     YTKACEInstallInstanceHook(@"UIViewController", @"viewWillAppear:",
                               (IMP)YTKACEVCWillAppear, &YTKACEOrigVCWillAppear);
     YTKACEInstallInstanceHook(@"UIViewController", @"viewDidDisappear:",
