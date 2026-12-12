@@ -140,14 +140,31 @@ void YTKACEApplyAppearance(UIViewController *controller) {
             target:self action:@selector(copyLog)]
     ];
     self.navigationItem.leftItemsSupplementBackButton = YES;
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc]
-        initWithTitle:@"" style:UIBarButtonItemStylePlain target:self action:@selector(toggleDebugLogs)];
+    self.navigationItem.leftBarButtonItems = @[
+        [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain
+            target:self action:@selector(toggleDebugLogs)],
+        // Diagnostics for the iPhone Duo: which views get the bar column while the watch page is open.
+        [[UIBarButtonItem alloc] initWithTitle:@"" style:UIBarButtonItemStylePlain
+            target:self action:@selector(cycleColumnScope)]
+    ];
     [self updateDebugButton];
 }
 
 - (void)updateDebugButton {
-    self.navigationItem.leftBarButtonItem.title = YTKACEDebugLogsEnabled()
+    self.navigationItem.leftBarButtonItems.firstObject.title = YTKACEDebugLogsEnabled()
         ? YTKACELocalized(@"Debug: On") : YTKACELocalized(@"Debug: Off");
+    NSInteger scope = [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
+    NSArray *names = @[@"Col:Both", @"Col:Win", @"Col:Watch", @"Col:Off"];
+    self.navigationItem.leftBarButtonItems.lastObject.title = names[MAX(0, MIN(scope, 3))];
+}
+
+- (void)cycleColumnScope {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSInteger scope = ([defaults integerForKey:@"YTKACE.Debug.DuoColumnScope"] + 1) % 4;
+    [defaults setInteger:scope forKey:@"YTKACE.Debug.DuoColumnScope"];
+    YTKACEDownloadLog(@"debug", @"duo column scope %ld", (long)scope);
+    [self updateDebugButton];
+    self.textView.text = YTKACEDownloadLogContents();
 }
 
 - (void)toggleDebugLogs {

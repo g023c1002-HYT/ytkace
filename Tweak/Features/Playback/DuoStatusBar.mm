@@ -129,17 +129,44 @@ static BOOL YTKACEInPlayerTopRow(UIView *view, UIWindow *window) {
     return CGRectGetMinY(frame) < 60.0 && CGRectGetHeight(frame) < 120.0;
 }
 
+// Diagnostics (debug logs on): which views ask for the safe area while the column is
+// given back, and whether they got it. Logged when the watch page closes.
+static NSCountedSet<NSString *> *YTKACESafeAreaAsks;
+
+// Which views get the column, switchable from the log screen while tracking this
+// down: 0 the window and the watch page, 1 the window only, 2 the watch page only,
+// 3 none (column off).
+NSInteger YTKACEDuoColumnScope(void) {
+    return [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
+}
+
 static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
     if (YTKACEReclaimedEdge == 0) return insets;
     BOOL isWindow = [self isKindOfClass:UIWindow.class];
     UIWindow *window = isWindow ? (UIWindow *)self : self.window;
     if (window == nil || window != YTKACEReclaimWindow) return insets;
-    if (!isWindow) {
+    static NSInteger scope = -1;
+    static CFTimeInterval scopeRead;
+    if (CACurrentMediaTime() - scopeRead > 1.0) { scope = YTKACEDuoColumnScope(); scopeRead = CACurrentMediaTime(); }
+    BOOL give = YES;
+    NSString *why = @"";
+    if (isWindow) {
+        give = scope == 0 || scope == 1;
+        why = @"window";
+    } else {
         UIView *root = YTKACEReclaimRoot;
-        if (root == nil || ![self isDescendantOfView:root]) return insets;
-        if (YTKACEInPlayerTopRow(self, window)) return insets;
+        BOOL inWatch = root != nil && [self isDescendantOfView:root];
+        BOOL topRow = inWatch && YTKACEInPlayerTopRow(self, window);
+        give = inWatch && !topRow && (scope == 0 || scope == 2);
+        why = !inWatch ? @"outside" : (topRow ? @"toprow" : @"watch");
     }
+    if (YTKACEDebugLogsEnabled()) {
+        if (YTKACESafeAreaAsks == nil) YTKACESafeAreaAsks = [NSCountedSet set];
+        [YTKACESafeAreaAsks addObject:[NSString stringWithFormat:@"%@ %@ %@", why, give ? @"+" : @"-",
+                                       NSStringFromClass(self.class)]];
+    }
+    if (!give) return insets;
     if (YTKACEReclaimedEdge == 2) insets.right = MAX(0.0, insets.right - DUOVerticalBarColumnWidth);
     else insets.left = MAX(0.0, insets.left - DUOVerticalBarColumnWidth);
     return insets;
@@ -166,6 +193,20 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
     UIWindow *target = window ?: YTKACEReclaimWindow;
     YTKACEDebugLog(@"duo-status", @"column edge=%ld (was %ld)", (long)edge, (long)YTKACEReclaimedEdge);
     UIView *root = watch.isViewLoaded ? watch.view : nil;
+    if (edge == 0 && YTKACESafeAreaAsks.count != 0) {
+        NSArray *sorted = [YTKACESafeAreaAsks.allObjects sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+            NSUInteger ca = [YTKACESafeAreaAsks countForObject:a], cb = [YTKACESafeAreaAsks countForObject:b];
+            return ca > cb ? NSOrderedAscending : (ca < cb ? NSOrderedDescending : NSOrderedSame);
+        }];
+        NSMutableString *line = [NSMutableString string];
+        NSUInteger shown = 0;
+        for (NSString *key in sorted) {
+            if (shown++ >= 40) break;
+            [line appendFormat:@"\n  %4lu %@", (unsigned long)[YTKACESafeAreaAsks countForObject:key], key];
+        }
+        YTKACEDebugLog(@"duo-asks", @"scope=%ld safe area asks while open:%@", (long)YTKACEDuoColumnScope(), line);
+        [YTKACESafeAreaAsks removeAllObjects];
+    }
     void (^apply)(void) = ^{
         YTKACEReclaimedEdge = edge;
         YTKACEReclaimWindow = edge != 0 ? window : nil;
@@ -230,6 +271,49 @@ static void YTKACEUpdateDuoStatusBar(UIViewController *watch) {
     YTKACEUpdateDuoStatusBarAnimated(watch, nil);
 }
 
+// Diagnostics: the watch page's views along the top band and the right-hand column,
+// with frames in window coordinates and their own (unchanged) safe area, once the
+// watch page has settled open.
+static void YTKACEDumpWatchViews(UIViewController *watch) {
+    if (!YTKACEDebugLogsEnabled() || !watch.isViewLoaded) return;
+    UIWindow *window = watch.view.window;
+    if (window == nil) return;
+    CGFloat width = CGRectGetWidth(window.bounds);
+    NSMutableString *out = [NSMutableString string];
+    UIEdgeInsets windowSafe = YTKACEOrigSafeAreaInsets != NULL
+        ? ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(window, @selector(safeAreaInsets)) : window.safeAreaInsets;
+    [out appendFormat:@"window=%@ %@ safe=%@ root=%@ watchView=%@ %@",
+        NSStringFromClass(window.class), NSStringFromCGRect(window.bounds), NSStringFromUIEdgeInsets(windowSafe),
+        NSStringFromClass(window.rootViewController.class), NSStringFromClass(watch.view.class),
+        NSStringFromCGRect([watch.view convertRect:watch.view.bounds toView:nil])];
+    NSMutableArray *stack = [NSMutableArray arrayWithObject:@[watch.view, @0]];
+    NSUInteger lines = 0;
+    while (stack.count != 0 && lines < 260) {
+        NSArray *item = stack.lastObject;
+        [stack removeLastObject];
+        UIView *view = item[0];
+        NSInteger depth = [item[1] integerValue];
+        if (view.hidden || view.alpha < 0.01) continue;
+        CGRect frame = [view convertRect:view.bounds toView:nil];
+        BOOL top = CGRectGetMinY(frame) < 140.0 && CGRectGetHeight(frame) < 200.0;
+        BOOL right = CGRectGetMaxX(frame) > width - 90.0 && CGRectGetMaxX(frame) < width - 1.0 &&
+            CGRectGetWidth(frame) > width * 0.5;
+        if (top || right || depth < 3) {
+            UIEdgeInsets safe = YTKACEOrigSafeAreaInsets != NULL
+                ? ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(view, @selector(safeAreaInsets)) : view.safeAreaInsets;
+            [out appendFormat:@"\n%@%@ %@ safeR=%.0f marginR=%.0f%@%@",
+                [@"" stringByPaddingToLength:(NSUInteger)MIN(depth, 30) withString:@" " startingAtIndex:0],
+                NSStringFromClass(view.class), NSStringFromCGRect(frame), safe.right, view.layoutMargins.right,
+                view.insetsLayoutMarginsFromSafeArea ? @"" : @" noSafeMargins", top ? @" [top]" : (right ? @" [short]" : @"")];
+            lines++;
+        }
+        if (depth < 40) {
+            for (UIView *sub in view.subviews.reverseObjectEnumerator) [stack addObject:@[sub, @(depth + 1)]];
+        }
+    }
+    YTKACEDebugLog(@"duo-dump", @"%@", out);
+}
+
 // Called from ShortsPiP.mm's setWatchViewLayout: hook.
 void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
     if (!DUOIsDuo() || ![watchObject isKindOfClass:UIViewController.class]) return;
@@ -239,6 +323,13 @@ void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
     YTKACELastWatchLayout = layout;
     YTKACEPreTransitionLayout = -1;
     if (wasExpanded && !YTKACEDuoWatchExpanded()) YTKACECollapseTime = CACurrentMediaTime();
+    if (layout == 2 && YTKACEDebugLogsEnabled()) {
+        __weak UIViewController *weakDump = watch;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIViewController *strong = weakDump;
+            if (strong != nil && YTKACEDuoWatchExpanded()) YTKACEDumpWatchViews(strong);
+        });
+    }
     // The layout is set before the watch page finishes moving; check again
     // once it has, since the window and edge can change with it.
     YTKACEUpdateDuoStatusBar(watch);
