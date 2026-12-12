@@ -153,15 +153,15 @@ void YTKACEApplyAppearance(UIViewController *controller) {
 - (void)updateDebugButton {
     self.navigationItem.leftBarButtonItems.firstObject.title = YTKACEDebugLogsEnabled()
         ? YTKACELocalized(@"Debug: On") : YTKACELocalized(@"Debug: Off");
-    NSInteger scope = [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
-    NSArray *names = @[@"Col:Watch", @"Col:Win", @"Col:Both", @"Col:Off"];
-    self.navigationItem.leftBarButtonItems.lastObject.title = names[MAX(0, MIN(scope, 3))];
+    NSInteger scope = [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope2"];
+    NSArray *names = @[@"Col:Watch", @"Col:Win", @"Col:Both", @"Col:Off", @"Col:SysBar"];
+    self.navigationItem.leftBarButtonItems.lastObject.title = names[MAX(0, MIN(scope, 4))];
 }
 
 - (void)cycleColumnScope {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSInteger scope = ([defaults integerForKey:@"YTKACE.Debug.DuoColumnScope"] + 1) % 4;
-    [defaults setInteger:scope forKey:@"YTKACE.Debug.DuoColumnScope"];
+    NSInteger scope = ([defaults integerForKey:@"YTKACE.Debug.DuoColumnScope2"] + 1) % 5;
+    [defaults setInteger:scope forKey:@"YTKACE.Debug.DuoColumnScope2"];
     YTKACEDownloadLog(@"debug", @"duo column scope %ld", (long)scope);
     [self updateDebugButton];
     self.textView.text = YTKACEDownloadLogContents();

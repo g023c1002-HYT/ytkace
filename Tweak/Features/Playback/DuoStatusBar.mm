@@ -139,9 +139,10 @@ static BOOL YTKACEInPlayerTopRow(UIView *view, UIWindow *window) {
 static NSCountedSet<NSString *> *YTKACESafeAreaAsks;
 
 // Which views get the column, switchable from the log screen while tracking this
-// down: 0 the watch page only (default), 1 the window only, 2 both, 3 none.
+// down: 0 the watch page only (default), 1 the window only, 2 both, 3 none,
+// 4 iOS's own vertical bar switch instead.
 NSInteger YTKACEDuoColumnScope(void) {
-    return [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
+    return [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope2"];
 }
 
 // With the vertical bar off the closed screen keeps an 82 pt band along the top for
@@ -169,6 +170,14 @@ static UIEdgeInsets YTKACETopForWatchPage(UIView *view, UIEdgeInsets insets) {
     return insets;
 }
 
+static BOOL YTKACEInMiniplayer(UIView *view, UIView *root) {
+    for (UIView *current = view; current != nil && current != root; current = current.superview) {
+        NSString *name = NSStringFromClass(current.class);
+        if ([name containsString:@"Miniplayer"] || [name containsString:@"MiniPlayer"]) return YES;
+    }
+    return NO;
+}
+
 static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
     if (YTKACEVerticalBarOff && ![self isKindOfClass:UIWindow.class]) return YTKACETopForWatchPage(self, insets);
@@ -191,8 +200,11 @@ static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
         UIView *root = YTKACEReclaimRoot;
         BOOL inWatch = root != nil && [self isDescendantOfView:root];
         BOOL topRow = inWatch && YTKACEInPlayerTopRow(self, window);
-        give = inWatch && !topRow && (scope == 0 || scope == 2);
-        why = !inWatch ? @"outside" : (topRow ? @"toprow" : @"watch");
+        // The miniplayer lives in the watch page too; given the column it was placed
+        // under the tab bar when the page closed.
+        BOOL mini = inWatch && YTKACEInMiniplayer(self, root);
+        give = inWatch && !topRow && !mini && (scope == 0 || scope == 2);
+        why = !inWatch ? @"outside" : (topRow ? @"toprow" : (mini ? @"mini" : @"watch"));
     }
     if (YTKACEDebugLogsEnabled()) {
         if (YTKACESafeAreaAsks == nil) YTKACESafeAreaAsks = [NSCountedSet set];
@@ -281,6 +293,10 @@ static NSInteger YTKACEVerticalBarBehavior(UIViewController *self, SEL _cmd) {
 }
 
 static BOOL YTKACESystemVerticalBarControl(void) {
+    // Off: turning the bar off made iOS lay out the whole app again (status bar axis,
+    // safe area) on every open and close, and kept an 82 pt band at the top. Kept for
+    // reference behind the debug switch (scope 4).
+    if (YTKACEDuoColumnScope() != 4) return NO;
     return YTKACEOrigVerticalBarBehavior != NULL &&
         [UIViewController instancesRespondToSelector:NSSelectorFromString(@"setNeedsUpdateOfVerticalBarConfiguration")] &&
         YTKACEDuoColumnScope() != 3;
@@ -601,25 +617,34 @@ void YTKACEDuoKeepTopRowClear(UIView *controls) {
     CGFloat limit = width - DUOVerticalBarColumnWidth - 4.0;
     NSMutableArray<UIView *> *found = [NSMutableArray array];
     YTKACECollectTopRightControls(controls, limit, width, found, 0);
-    NSMutableSet<NSValue *> *done = [NSMutableSet set];
-    for (UIView *control in found) {
-        // The widest container along the top that holds only this right-hand group.
-        UIView *row = control;
-        for (UIView *parent = control.superview; parent != nil && parent != controls; parent = parent.superview) {
-            CGRect frame = [parent convertRect:parent.bounds toView:nil];
-            if (CGRectGetMinY(frame) >= 70.0 || CGRectGetHeight(frame) >= 80.0 ||
-                CGRectGetWidth(frame) >= width * 0.7) break;
-            row = parent;
+    if (found.count == 0) return;
+    // One container for the whole group: the deepest view that holds every button
+    // found. Moving each button's own container moved nested ones twice.
+    UIView *common = found.firstObject.superview;
+    while (common != nil && common != controls) {
+        BOOL holdsAll = YES;
+        for (UIView *control in found) {
+            if (![control isDescendantOfView:common]) { holdsAll = NO; break; }
         }
-        NSValue *key = [NSValue valueWithNonretainedObject:row];
-        if ([done containsObject:key]) continue;
-        [done addObject:key];
-        CGFloat overlap = CGRectGetMaxX([row convertRect:row.bounds toView:nil]) - limit;
-        if (overlap <= 0.5) continue;
-        row.transform = CGAffineTransformMakeTranslation(-ceil(overlap), 0.0);
-        [YTKACEShiftedTopRows addObject:row];
-        YTKACEDebugLog(@"duo-toprow", @"moved %@ by %.0f", NSStringFromClass(row.class), ceil(overlap));
+        if (holdsAll) break;
+        common = common.superview;
     }
+    if (common == nil) return;
+    CGRect commonFrame = [common convertRect:common.bounds toView:nil];
+    // Not a container that spans the overlay (the collapse button on the left would move
+    // too): then each button moves on its own.
+    NSArray<UIView *> *targets = (common != controls && CGRectGetMinY(commonFrame) < 70.0 &&
+                                  CGRectGetWidth(commonFrame) < width * 0.75) ? @[common] : found;
+    CGFloat right = 0.0;
+    for (UIView *control in found) right = MAX(right, CGRectGetMaxX([control convertRect:control.bounds toView:nil]));
+    CGFloat overlap = ceil(right - limit);
+    if (overlap <= 0.5) return;
+    for (UIView *target in targets) {
+        target.transform = CGAffineTransformMakeTranslation(-overlap, 0.0);
+        [YTKACEShiftedTopRows addObject:target];
+    }
+    YTKACEDebugLog(@"duo-toprow", @"moved %lu view(s) (%@) by %.0f", (unsigned long)targets.count,
+                   NSStringFromClass(targets.firstObject.class), overlap);
 }
 
 // Called from DuoDeskPlayer.mm's YTKACEDuoPlayerLayout on every player layout:
