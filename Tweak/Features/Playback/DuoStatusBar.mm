@@ -101,27 +101,58 @@ static void YTKACERefreshStatusBar(UIViewController *watch, id<UIViewControllerT
 // The closed screen keeps the vertical bar's column (84 pt) out of the safe area,
 // for the tab bar. With the watch page open the tab bar is put away, so the column
 // was left empty: the seek bar, description, chapters and comments all stopped short
-// of the right edge. While the watch page is open on the closed screen, it gets that
-// column back (only the camera is up there, and the video already runs under it).
+// of the right edge. YouTube's panels read the safe area from their own views (not
+// through the watch page's view controller), so while the watch page is open on the
+// closed screen every view in that window reads the safe area without the column.
+// Only the camera is up there, and the video already runs under it.
+static NSInteger YTKACEReclaimedEdge;
+static __weak UIWindow *YTKACEReclaimWindow;
+static IMP YTKACEOrigSafeAreaInsets;
+
+static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
+    UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
+    if (YTKACEReclaimedEdge == 0) return insets;
+    UIWindow *window = [self isKindOfClass:UIWindow.class] ? (UIWindow *)self : self.window;
+    if (window == nil || window != YTKACEReclaimWindow) return insets;
+    if (YTKACEReclaimedEdge == 2) insets.right = MAX(0.0, insets.right - DUOVerticalBarColumnWidth);
+    else insets.left = MAX(0.0, insets.left - DUOVerticalBarColumnWidth);
+    return insets;
+}
+
+// Views cache layout from the safe area; tell them it changed.
+static void YTKACENotifySafeArea(UIView *root) {
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
+    NSUInteger visited = 0;
+    while (queue.count != 0 && visited++ < 4000) {
+        UIView *view = queue.lastObject;
+        [queue removeLastObject];
+        [view safeAreaInsetsDidChange];
+        [view setNeedsLayout];
+        [queue addObjectsFromArray:view.subviews];
+    }
+}
+
 static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
                                    id<UIViewControllerTransitionCoordinator> coordinator) {
     UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
-    UIEdgeInsets extra = UIEdgeInsetsZero;
-    if (edge == 2) extra.right = -MIN(window.safeAreaInsets.right, DUOVerticalBarColumnWidth);
-    if (edge == 1) extra.left = -MIN(window.safeAreaInsets.left, DUOVerticalBarColumnWidth);
-    if (UIEdgeInsetsEqualToEdgeInsets(watch.additionalSafeAreaInsets, extra)) return;
-    YTKACEDebugLog(@"duo-status", @"column %@", NSStringFromUIEdgeInsets(extra));
+    if (YTKACEOrigSafeAreaInsets == NULL) edge = 0;
+    if (edge == YTKACEReclaimedEdge && (edge == 0 || window == YTKACEReclaimWindow)) return;
+    UIWindow *target = window ?: YTKACEReclaimWindow;
+    YTKACEDebugLog(@"duo-status", @"column edge=%ld (was %ld)", (long)edge, (long)YTKACEReclaimedEdge);
     void (^apply)(void) = ^{
-        watch.additionalSafeAreaInsets = extra;
-        [watch.view layoutIfNeeded];
+        YTKACEReclaimedEdge = edge;
+        YTKACEReclaimWindow = edge != 0 ? window : nil;
+        if (target == nil) return;
+        YTKACENotifySafeArea(target);
+        [target layoutIfNeeded];
     };
     if (coordinator != nil) {
         [coordinator animateAlongsideTransition:^(__unused id context) { apply(); } completion:nil];
-    } else if (watch.view.window != nil) {
+    } else if (target != nil) {
         [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
                             options:UIViewAnimationOptionBeginFromCurrentState animations:apply completion:nil];
     } else {
-        watch.additionalSafeAreaInsets = extra;
+        apply();
     }
 }
 
@@ -220,6 +251,8 @@ static BOOL YTKACEWatchStatusHidden(UIViewController *self, SEL _cmd) {
 
 void YTKACEInstallDuoStatusBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACEInstallInstanceHook(@"UIView", @"safeAreaInsets",
+                              (IMP)YTKACESafeAreaInsets, &YTKACEOrigSafeAreaInsets);
     YTKACEInstallInstanceHook(@"YTWatchLayerViewController", @"prefersStatusBarHidden",
                               (IMP)YTKACEWatchStatusHidden, &YTKACEOrigWatchStatusHidden);
 }

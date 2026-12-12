@@ -1425,6 +1425,15 @@ static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *sou
         CGFloat ay = [a convertPoint:CGPointZero toView:nil].y, by = [b convertPoint:CGPointZero toView:nil].y;
         return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
     }];
+    // YouTube draws avatars already cut round, so they can't be told by their corners.
+    // A card with more above its first row than a title (the account switcher's accounts
+    // under "Switch accounts") isn't a plain list either.
+    {
+        CGFloat top = CGRectGetMinY([rows.firstObject convertRect:rows.firstObject.bounds toView:nil]);
+        CGFloat above = top - CGRectGetMinY(card);
+        YTKACEDebugLog(@"menu", @"rows=%lu above=%.0f", (unsigned long)rows.count, above);
+        if (above > 72.0) return NO;
+    }
     YTKACENativeMenuButton *button = [YTKACENativeMenuButton buttonWithType:UIButtonTypeCustom];
     __weak YTKACENativeMenuButton *weakButton = button;
     const CGFloat menuTextWidth = CGRectGetWidth(card) - 62.0 - 36.0;
@@ -1460,6 +1469,15 @@ static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *sou
     BOOL control = CGRectGetWidth(sourceFrame) <= 88.0 && CGRectGetHeight(sourceFrame) <= 88.0 &&
         CGRectGetWidth(sourceFrame) > 0.0 && CGRectGetHeight(sourceFrame) > 0.0;
     if (control) button.frame = source.bounds;
+    // Over the video, menus use the dark look, as the system's own video player does:
+    // light glass over a bright picture left the rows hard to read.
+    for (UIView *view = source; view != nil; view = view.superview) {
+        NSString *name = NSStringFromClass(view.class);
+        if ([name containsString:@"PlayerOverlay"] || [name isEqualToString:@"YTPlayerView"]) {
+            button.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            break;
+        }
+    }
     YTKACEDebugLog(@"menu", @"source=%@ frame=%@ control=%d card=%@ strip=%@",
                    NSStringFromClass(source.class), NSStringFromCGRect(sourceFrame), control,
                    NSStringFromCGRect(card), NSStringFromCGRect(strip));

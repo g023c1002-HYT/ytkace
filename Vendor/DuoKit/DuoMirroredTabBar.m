@@ -109,39 +109,18 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 
 #pragma mark - Showing and hiding
 
-// The system tab bar slides in and out the way it does in native apps:
-// UITabBarController's own setTabBarHidden:animated: (iOS 18) moves the
-// floating bar off its edge (the vertical bar off the side, the bottom bar
-// off the bottom). Called by name: the CI SDK may predate it. Older systems
-// get the same motion from a slide of the whole host view.
+// The system tab bar slides off its edge and back, the way bars move in native
+// apps: the vertical bar to the side, the bottom bar down. UITabBarController's
+// own setTabBarHidden:animated: doesn't move the Duo's vertical bar, so the host
+// view slides instead, on a spring.
 static BOOL DUOTabBarIsShown(UITabBarController *controller) {
-    if (!controller.isViewLoaded || controller.view.hidden) return NO;
-    SEL isHidden = NSSelectorFromString(@"isTabBarHidden");
-    if ([controller respondsToSelector:isHidden]) return !((BOOL (*)(id, SEL))objc_msgSend)(controller, isHidden);
-    return YES;
+    // Sliding out counts as hidden already, so a show during the slide turns it round.
+    return controller.isViewLoaded && !controller.view.hidden &&
+        CGAffineTransformIsIdentity(controller.view.transform);
 }
 
 static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BOOL shown) {
     UIView *view = controller.view;
-    SEL setHidden = NSSelectorFromString(@"setTabBarHidden:animated:");
-    SEL isHidden = NSSelectorFromString(@"isTabBarHidden");
-    if ([controller respondsToSelector:setHidden] && [controller respondsToSelector:isHidden]) {
-        BOOL hiddenNow = view.hidden || ((BOOL (*)(id, SEL))objc_msgSend)(controller, isHidden);
-        if (shown) {
-            if (view.hidden) {
-                // Start off screen, then slide in.
-                ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, YES, NO);
-                view.alpha = 1.0;
-                view.transform = CGAffineTransformIdentity;
-                view.hidden = NO;
-                [view layoutIfNeeded];
-            }
-            if (hiddenNow) ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, NO, YES);
-        } else if (!hiddenNow) {
-            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, YES, YES);
-        }
-        return;
-    }
     CGFloat distance = DUOVerticalBarColumnWidth + 16.0;
     CGAffineTransform away = edge == 2 ? CGAffineTransformMakeTranslation(distance, 0)
         : edge == 1 ? CGAffineTransformMakeTranslation(-distance, 0)
@@ -255,7 +234,13 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
 
     DUOSetTabBarShown(controller, edge, YES);
     DUOReserveColumn(controller, window, edge);
-    if (!CGRectEqualToRect(controller.view.frame, root.view.bounds)) controller.view.frame = root.view.bounds;
+    // Bounds and center, not frame: the frame is undefined while the view slides (transform).
+    CGRect rootBounds = root.view.bounds;
+    if (!CGSizeEqualToSize(controller.view.bounds.size, rootBounds.size)) {
+        controller.view.bounds = CGRectMake(0, 0, CGRectGetWidth(rootBounds), CGRectGetHeight(rootBounds));
+    }
+    CGPoint middle = CGPointMake(CGRectGetMidX(rootBounds), CGRectGetMidY(rootBounds));
+    if (!CGPointEqualToPoint(controller.view.center, middle)) controller.view.center = middle;
     if (root.view.subviews.lastObject != controller.view) [root.view bringSubviewToFront:controller.view];
     if (edge != 0) [self rebuildIfNoVerticalBar];
     return YES;
