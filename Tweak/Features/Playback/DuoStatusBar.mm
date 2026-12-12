@@ -29,6 +29,8 @@ static __weak UIViewController *YTKACELastWatch;
 static long long YTKACELastWatchLayout;
 static BOOL YTKACEStatusHidden;
 static CFTimeInterval YTKACECollapseTime;
+// The layout before a transition that YouTube may still cancel (a drag let go).
+static long long YTKACEPreTransitionLayout = -1;
 
 // The size a fold or unfold is taking the window to, while it runs.
 static CGSize YTKACETransitionSize;
@@ -235,6 +237,7 @@ void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
     BOOL wasExpanded = YTKACEDuoWatchExpanded();
     YTKACELastWatch = watch;
     YTKACELastWatchLayout = layout;
+    YTKACEPreTransitionLayout = -1;
     if (wasExpanded && !YTKACEDuoWatchExpanded()) YTKACECollapseTime = CACurrentMediaTime();
     // The layout is set before the watch page finishes moving; check again
     // once it has, since the window and edge can change with it.
@@ -247,6 +250,120 @@ void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
         YTKACEUpdateDuoStatusBar(strongWatch);
         YTKACEDuoTabsRefresh();
     });
+}
+
+// The moment the watch page starts to open or close (YouTube's own "will
+// transition" notice, from a tap or a released drag): the tab bar, the bar column
+// and the status bar move with YouTube's animation instead of after it. Waiting for
+// setWatchViewLayout: (sent when the move is done) had the video resize again after
+// opening, and the tab bar push the miniplayer aside after closing.
+
+static void YTKACEDuoWatchWillChangeLayout(UIViewController *watch, long long target, NSString *source) {
+    if (!DUOIsDuo() || target < 0 || target > 8) return;
+    UIViewController *current = watch ?: YTKACELastWatch;
+    if (current == nil) return;
+    BOOL wasExpanded = YTKACEDuoWatchExpanded();
+    if (YTKACEPreTransitionLayout < 0) YTKACEPreTransitionLayout = YTKACELastWatchLayout;
+    YTKACELastWatch = current;
+    YTKACELastWatchLayout = target;
+    YTKACEDebugLog(@"duo-status", @"will layout=%lld (%@)", target, source);
+    if (wasExpanded && !YTKACEDuoWatchExpanded()) YTKACECollapseTime = CACurrentMediaTime();
+    YTKACEUpdateDuoStatusBar(current);
+    if (wasExpanded != YTKACEDuoWatchExpanded()) YTKACEDuoTabsRefresh();
+}
+
+// A drag let go before the switch: back to where it was.
+static void YTKACEDuoWatchCancelledChange(void) {
+    if (YTKACEPreTransitionLayout < 0) return;
+    long long previous = YTKACEPreTransitionLayout;
+    YTKACEPreTransitionLayout = -1;
+    UIViewController *watch = YTKACELastWatch;
+    if (watch == nil) return;
+    BOOL wasExpanded = YTKACEDuoWatchExpanded();
+    YTKACELastWatchLayout = previous;
+    YTKACEDebugLog(@"duo-status", @"cancelled, back to layout=%lld", previous);
+    YTKACEUpdateDuoStatusBar(watch);
+    if (wasExpanded != YTKACEDuoWatchExpanded()) YTKACEDuoTabsRefresh();
+}
+
+static NSMutableDictionary<NSString *, NSValue *> *YTKACETransitionOriginals;
+
+static IMP YTKACETransitionOriginal(id receiver, SEL selector) {
+    for (Class cls = object_getClass(receiver); cls != Nil; cls = class_getSuperclass(cls)) {
+        NSValue *value = YTKACETransitionOriginals[[NSString stringWithFormat:@"%@|%@",
+                                                    NSStringFromClass(cls), NSStringFromSelector(selector)]];
+        if (value != nil) return (IMP)value.pointerValue;
+    }
+    return NULL;
+}
+
+static UIViewController *YTKACEWatchFrom(id receiver) {
+    Class watchClass = NSClassFromString(@"YTWatchLayerViewController");
+    if (watchClass != Nil && [receiver isKindOfClass:watchClass]) return receiver;
+    return nil;
+}
+
+static void YTKACEWillTransitionToLayout(id self, SEL _cmd, long long layout) {
+    YTKACEDuoWatchWillChangeLayout(YTKACEWatchFrom(self), layout, NSStringFromSelector(_cmd));
+    IMP original = YTKACETransitionOriginal(self, _cmd);
+    if (original != NULL) ((void (*)(id, SEL, long long))original)(self, _cmd, layout);
+}
+
+static void YTKACEBeganTransitionFromTo(id self, SEL _cmd, long long from, long long to) {
+    YTKACEDuoWatchWillChangeLayout(YTKACEWatchFrom(self), to, NSStringFromSelector(_cmd));
+    IMP original = YTKACETransitionOriginal(self, _cmd);
+    if (original != NULL) ((void (*)(id, SEL, long long, long long))original)(self, _cmd, from, to);
+}
+
+static void YTKACECancelledTransition(id self, SEL _cmd, long long from, id completion) {
+    YTKACEDuoWatchCancelledChange();
+    IMP original = YTKACETransitionOriginal(self, _cmd);
+    if (original != NULL) ((void (*)(id, SEL, long long, id))original)(self, _cmd, from, completion);
+}
+
+// The class that sends these isn't named in YTKACE, so the watch classes that
+// implement them are found at launch, and only hooked with the argument types
+// expected (q: the layout number; @?: a completion block).
+static void YTKACEInstallWatchTransitionHooks(void) {
+    YTKACETransitionOriginals = [NSMutableDictionary dictionary];
+    NSDictionary<NSString *, NSArray *> *wanted = @{
+        @"notifyWatchViewWillTransitionToLayout:": @[@"q", [NSValue valueWithPointer:(const void *)YTKACEWillTransitionToLayout]],
+        @"handleWatchViewLayoutBeganTransitionFromLayout:toLayout:": @[@"qq", [NSValue valueWithPointer:(const void *)YTKACEBeganTransitionFromTo]],
+        @"handleWatchViewLayoutCancelledTransitionFromLayout:withCompletion:": @[@"q@?", [NSValue valueWithPointer:(const void *)YTKACECancelledTransition]],
+    };
+    for (NSString *name in YTKACEAppClassNames()) {
+        if (![name containsString:@"Watch"]) continue;
+        Class cls = NSClassFromString(name);
+        if (cls == Nil) continue;
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(cls, &count);
+        for (unsigned int i = 0; i < count; i++) {
+            NSString *selector = NSStringFromSelector(method_getName(methods[i]));
+            NSArray *entry = wanted[selector];
+            if (entry == nil) continue;
+            // Argument types after self and _cmd, without offsets.
+            NSMutableString *args = [NSMutableString string];
+            unsigned int argCount = method_getNumberOfArguments(methods[i]);
+            for (unsigned int a = 2; a < argCount; a++) {
+                char *type = method_copyArgumentType(methods[i], a);
+                if (type != NULL) { [args appendString:@(type)]; free(type); }
+            }
+            const char *returnType = method_copyReturnType(methods[i]);
+            BOOL voidReturn = returnType != NULL && returnType[0] == 'v';
+            free((void *)returnType);
+            if (!voidReturn || ![args isEqualToString:entry[0]]) {
+                YTKACEDebugLog(@"duo-status", @"skip %@ %@ args=%@", name, selector, args);
+                continue;
+            }
+            IMP original = NULL;
+            if (YTKACEInstallInstanceHook(name, selector, (IMP)[entry[1] pointerValue], &original) && original != NULL) {
+                YTKACETransitionOriginals[[NSString stringWithFormat:@"%@|%@", name, selector]] =
+                    [NSValue valueWithPointer:(const void *)original];
+                YTKACEDebugLog(@"duo-status", @"hooked %@ %@", name, selector);
+            }
+        }
+        free(methods);
+    }
 }
 
 // Called from DuoDeskPlayer.mm's YTKACEDuoPlayerLayout on every player layout:
@@ -297,6 +414,7 @@ static BOOL YTKACESheetStatusHidden(UIViewController *self, SEL _cmd) {
 
 void YTKACEInstallDuoStatusBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACEInstallWatchTransitionHooks();
     YTKACESheetStatusOriginals = [NSMutableDictionary dictionary];
     for (NSString *name in @[@"YTBottomSheetController", @"YTContextualSheetViewController",
                              @"YTPopoverViewController"]) {
