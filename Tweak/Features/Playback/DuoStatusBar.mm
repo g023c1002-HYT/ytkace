@@ -30,6 +30,29 @@ static long long YTKACELastWatchLayout;
 static BOOL YTKACEStatusHidden;
 static CFTimeInterval YTKACECollapseTime;
 
+// The size a fold or unfold is taking the window to, while it runs.
+static CGSize YTKACETransitionSize;
+static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
+                                             id<UIViewControllerTransitionCoordinator> coordinator);
+
+// Called from FullscreenControls.mm's viewWillTransitionToSize: hook on the
+// watch page (a method is hooked once). Closing the Duo with the watch page
+// open hides the status bar along with the fold, instead of after it.
+void YTKACEDuoStatusBarWillTransition(UIViewController *watch, CGSize size,
+                                      id<UIViewControllerTransitionCoordinator> coordinator) {
+    if (!DUOIsDuo() || watch == nil) return;
+    YTKACETransitionSize = size;
+    if (YTKACELastWatch == nil) YTKACELastWatch = watch;
+    YTKACEUpdateDuoStatusBarAnimated(YTKACELastWatch, coordinator);
+    void (^finish)(id) = ^(id context) {
+        YTKACETransitionSize = CGSizeZero;
+        UIViewController *current = YTKACELastWatch;
+        if (current != nil) YTKACEUpdateDuoStatusBarAnimated(current, nil);
+    };
+    if (coordinator != nil) [coordinator animateAlongsideTransition:nil completion:finish];
+    else finish(nil);
+}
+
 BOOL YTKACEDuoWatchCollapsedRecently(void) {
     return YTKACECollapseTime > 0 && CACurrentMediaTime() - YTKACECollapseTime < 0.8;
 }
@@ -52,7 +75,7 @@ BOOL YTKACEDuoWatchExpanded(void) {
     return YES;
 }
 
-static void YTKACERefreshStatusBar(UIViewController *watch) {
+static void YTKACERefreshStatusBar(UIViewController *watch, id<UIViewControllerTransitionCoordinator> coordinator) {
     UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
     if (window == nil) {
         for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -62,30 +85,68 @@ static void YTKACERefreshStatusBar(UIViewController *watch) {
             }
         }
     }
-    [UIView animateWithDuration:0.2 animations:^{
+    void (^update)(void) = ^{
         [watch setNeedsStatusBarAppearanceUpdate];
         for (UIViewController *c = window.rootViewController; c != nil; c = c.presentedViewController) {
             [c setNeedsStatusBarAppearanceUpdate];
         }
-    }];
+    };
+    if (coordinator != nil) {
+        [coordinator animateAlongsideTransition:^(id context) { update(); } completion:nil];
+    } else {
+        [UIView animateWithDuration:0.2 animations:update];
+    }
 }
 
-static void YTKACEUpdateDuoStatusBar(UIViewController *watch) {
+// The closed screen keeps the vertical bar's column (84 pt) out of the safe area,
+// for the tab bar. With the watch page open the tab bar is put away, so the column
+// was left empty: the seek bar, description, chapters and comments all stopped short
+// of the right edge. While the watch page is open on the closed screen, it gets that
+// column back (only the camera is up there, and the video already runs under it).
+static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
+                                   id<UIViewControllerTransitionCoordinator> coordinator) {
+    UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
+    UIEdgeInsets extra = UIEdgeInsetsZero;
+    if (edge == 2) extra.right = -MIN(window.safeAreaInsets.right, DUOVerticalBarColumnWidth);
+    if (edge == 1) extra.left = -MIN(window.safeAreaInsets.left, DUOVerticalBarColumnWidth);
+    if (UIEdgeInsetsEqualToEdgeInsets(watch.additionalSafeAreaInsets, extra)) return;
+    YTKACEDebugLog(@"duo-status", @"column %@", NSStringFromUIEdgeInsets(extra));
+    void (^apply)(void) = ^{
+        watch.additionalSafeAreaInsets = extra;
+        [watch.view layoutIfNeeded];
+    };
+    if (coordinator != nil) {
+        [coordinator animateAlongsideTransition:^(id context) { apply(); } completion:nil];
+    } else if (watch.view.window != nil) {
+        [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState animations:apply completion:nil];
+    } else {
+        watch.additionalSafeAreaInsets = extra;
+    }
+}
+
+static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
+                                             id<UIViewControllerTransitionCoordinator> coordinator) {
     BOOL hide = NO;
-    NSInteger edge = 0;
-    if (YTKACEFeatureEnabled(YTKACEDuoStatusBarHiddenKey) && YTKACEDuoWatchExpanded()) {
-        UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
-        edge = DUOVerticalBarEdge(window);
+    BOOL closedOpenWatch = NO;
+    UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
+    NSInteger edge = DUOVerticalBarEdge(window);
+    if (YTKACEDuoWatchExpanded()) {
         // Only on the closed (folded) screen, where the status items sit at
         // the top of the vertical bar column right over the video. Open, the
         // status bar stays: hiding it there changed the space YouTube lays the
         // watch page and the miniplayer out in, so switching between them
         // jumped. Same closed test as FullscreenControls.mm (longest side
         // under 800 pt; closed 466 x 678, open 951 x 669).
-        CGSize size = window.bounds.size;
-        BOOL closed = window != nil && MAX(size.width, size.height) < 800.0;
-        hide = edge != 0 && closed;
+        // Mid-fold the window still has its old size; go by where it ends up.
+        BOOL transitioning = YTKACETransitionSize.width > 0.0;
+        CGSize size = transitioning ? YTKACETransitionSize : window.bounds.size;
+        BOOL closed = (window != nil || transitioning) && MAX(size.width, size.height) < 800.0;
+        // The vertical bar's edge also lags the fold; a closed Duo always has it.
+        closedOpenWatch = closed && (edge != 0 || transitioning);
+        hide = closedOpenWatch && YTKACEFeatureEnabled(YTKACEDuoStatusBarHiddenKey);
     }
+    YTKACEReclaimBarColumn(watch, closedOpenWatch ? (edge != 0 ? edge : 2) : 0, coordinator);
     if (YTKACEDebugLogsEnabled()) {
         static NSString *last;
         NSString *line = [NSString stringWithFormat:@"layout=%lld expanded=%d edge=%ld hide=%d enabled=%d",
@@ -98,7 +159,11 @@ static void YTKACEUpdateDuoStatusBar(UIViewController *watch) {
     }
     if (hide == YTKACEStatusHidden) return;
     YTKACEStatusHidden = hide;
-    YTKACERefreshStatusBar(watch);
+    YTKACERefreshStatusBar(watch, coordinator);
+}
+
+static void YTKACEUpdateDuoStatusBar(UIViewController *watch) {
+    YTKACEUpdateDuoStatusBarAnimated(watch, nil);
 }
 
 // Called from ShortsPiP.mm's setWatchViewLayout: hook.

@@ -213,8 +213,13 @@ void YTKACEFullscreenVideoActivated(id player) {
 // Unfolding the Duo resizes the window from the outer screen to the inner one without
 // starting a video, so the check at activation never runs again. The player either
 // drops out of fullscreen or is left minimized; put it back into fullscreen.
+void YTKACEDuoStatusBarWillTransition(UIViewController *watch, CGSize size,
+                                      id<UIViewControllerTransitionCoordinator> coordinator);
+
 static void YTKACEWatchTransitionToSize(UIViewController *receiver, SEL selector, CGSize size,
                                         id<UIViewControllerTransitionCoordinator> coordinator) {
+    // DuoStatusBar.mm hides the status bar along with a fold (a method is hooked once).
+    YTKACEDuoStatusBarWillTransition(receiver, size, coordinator);
     UIWindow *window = receiver.viewIfLoaded.window;
     const BOOL unfolding = DUOIsDuo() && YTKACEFeatureEnabled(@"YTKACE.Preference.Player.FullscreenOnUnfold") &&
         window != nil && YTKACEDuoWindowIsClosed(window.bounds.size) && !YTKACEDuoWindowIsClosed(size);

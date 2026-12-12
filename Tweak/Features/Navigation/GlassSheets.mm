@@ -106,12 +106,25 @@ static void YTKACEClearSheetBackgrounds(UIView *view, UIView *sheet, UIView *gla
     }
 }
 
+// Text has to stay readable over a playing video: glass under rows gets a frost of
+// the page's own background, as iOS's own menus and sheets do over busy content.
+static UIColor *YTKACEReadableGlassTint(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:0.08 alpha:0.62]
+            : [UIColor colorWithWhite:1.0 alpha:0.70];
+    }];
+}
+
 static UIVisualEffect *YTKACESheetGlassEffect(void) {
     Class effectClass = NSClassFromString(@"UIGlassEffect");
     SEL styleSelector = NSSelectorFromString(@"effectWithStyle:");
-    return [effectClass respondsToSelector:styleSelector]
+    id effect = [effectClass respondsToSelector:styleSelector]
         ? ((id (*)(id, SEL, NSInteger))objc_msgSend)(effectClass, styleSelector, 0)
         : [effectClass new];
+    SEL setTint = NSSelectorFromString(@"setTintColor:");
+    if ([effect respondsToSelector:setTint]) ((void (*)(id, SEL, id))objc_msgSend)(effect, setTint, YTKACEReadableGlassTint());
+    return effect;
 }
 
 static void YTKACEClearShadows(UIView *view, UIView *stop) {
@@ -202,7 +215,7 @@ static void YTKACEFitNativeSheet(UIViewController *sheet) {
     SEL dimmingGetter = NSSelectorFromString(@"dimmingView");
     UIView *dimming = [sheet respondsToSelector:dimmingGetter] ? ((id (*)(id, SEL))objc_msgSend)(sheet, dimmingGetter) : nil;
     if ([dimming isKindOfClass:UIView.class]) dimming.hidden = YES;
-    sheet.view.backgroundColor = UIColor.clearColor;
+    sheet.view.backgroundColor = YTKACEReadableGlassTint();
     UIView *panel = YTKACESheetPanel(sheet);
     if (panel == nil) return;
     UIView *painted = objc_getAssociatedObject(panel, YTKACESheetGlassAssociation);
@@ -280,9 +293,10 @@ static void YTKACEFitNativeSheet(UIViewController *sheet) {
         if (queue.count < 300) [queue addObjectsFromArray:view.subviews];
     }
 
-    for (UIView *view = panel; view != nil && view != sheet.view.superview; view = view.superview) {
+    for (UIView *view = panel; view != nil && view != sheet.view; view = view.superview) {
         view.backgroundColor = UIColor.clearColor;
     }
+    sheet.view.backgroundColor = YTKACEReadableGlassTint();
 }
 
 // YouTube's content height (its rows).
@@ -337,8 +351,9 @@ static BOOL YTKACEMakeNativeSheet(UIViewController *sheet) {
         // Runtime calls: the CI SDK predates these APIs.
         SEL pageSizing = NSSelectorFromString(@"setPrefersPageSizing:");
         if ([native respondsToSelector:pageSizing]) ((void (*)(id, SEL, BOOL))objc_msgSend)(native, pageSizing, NO);
-        // Let the sheet's own glass show through YouTube's panel.
-        sheet.view.backgroundColor = UIColor.clearColor;
+        // The sheet's own glass shows through YouTube's panel, frosted so the rows stay
+        // readable over a playing video.
+        sheet.view.backgroundColor = YTKACEReadableGlassTint();
         objc_setAssociatedObject(sheet, YTKACENativeSheetAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Some sheets load first (Share shows a spinner): grow the sheet when YouTube's content arrives.
         __block CGFloat lastHeight = YTKACENativeSheetHeight(sheet);
@@ -1367,6 +1382,28 @@ static void YTKACEReadHeaderTexts(id node, NSMutableArray<NSString *> *texts, NS
     for (id child in ((id (*)(id, SEL))objc_msgSend)(node, subnodes)) YTKACEReadHeaderTexts(child, texts, depth + 1);
 }
 
+// A round image the size of an avatar (20–64 pt) that isn't inside one of the rows.
+static BOOL YTKACECardHasAvatarOutsideRows(UIView *card, NSArray<UIButton *> *rows) {
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:card];
+    while (queue.count != 0) {
+        UIView *view = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        BOOL inRow = NO;
+        for (UIView *row in rows) {
+            if (view == row || [view isDescendantOfView:row]) { inRow = YES; break; }
+        }
+        if (inRow) continue;
+        CGSize size = view.bounds.size;
+        BOOL round = size.width >= 20.0 && size.width <= 64.0 && fabs(size.width - size.height) < 1.0 &&
+            view.layer.cornerRadius >= size.width * 0.45;
+        BOOL picture = [view isKindOfClass:UIImageView.class] || view.layer.contents != nil ||
+            [NSStringFromClass(view.class) containsString:@"Image"];
+        if (round && picture && !view.hidden && view.alpha > 0.01) return YES;
+        [queue addObjectsFromArray:view.subviews];
+    }
+    return NO;
+}
+
 static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *source) {
     UIWindow *window = source.window ?: sheet.view.window;
     // The card as drawn (the controller's view has padding around it).
@@ -1376,6 +1413,14 @@ static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *sou
     NSMutableArray<UIButton *> *rows = [NSMutableArray array];
     YTKACECollectMenuRows(sheet.view, rows);
     if (rows.count == 0) return NO;
+    // A card with avatars outside its plain rows (the account switcher: signed-in accounts
+    // above "Add account" / "Manage accounts") isn't a plain list. As a menu it lost the
+    // accounts, and its rows no longer lined up with YouTube's, so picking "Manage accounts"
+    // pressed an account. Keep YouTube's card for it.
+    if (YTKACECardHasAvatarOutsideRows(drawn, rows)) {
+        YTKACEDebugLog(@"menu", @"avatar outside rows: keeping YouTube's card");
+        return NO;
+    }
     [rows sortUsingComparator:^NSComparisonResult(UIButton *a, UIButton *b) {
         CGFloat ay = [a convertPoint:CGPointZero toView:nil].y, by = [b convertPoint:CGPointZero toView:nil].y;
         return ay < by ? NSOrderedAscending : (ay > by ? NSOrderedDescending : NSOrderedSame);
@@ -1407,6 +1452,17 @@ static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *sou
         strip.origin.y = MIN(lastRowBottom, CGRectGetMaxY(card)) - CGRectGetHeight(strip);
     }
     button.frame = [window convertRect:strip toView:source];
+    // A small control (the player's gear, a ⋯ button): hang the menu from the control
+    // itself, as native menus do, so it grows out of the button and shrinks back into
+    // it. Hanging it from a strip over YouTube's card made it morph from the middle of
+    // the player.
+    CGRect sourceFrame = [source convertRect:source.bounds toView:nil];
+    BOOL control = CGRectGetWidth(sourceFrame) <= 88.0 && CGRectGetHeight(sourceFrame) <= 88.0 &&
+        CGRectGetWidth(sourceFrame) > 0.0 && CGRectGetHeight(sourceFrame) > 0.0;
+    if (control) button.frame = source.bounds;
+    YTKACEDebugLog(@"menu", @"source=%@ frame=%@ control=%d card=%@ strip=%@",
+                   NSStringFromClass(source.class), NSStringFromCGRect(sourceFrame), control,
+                   NSStringFromCGRect(card), NSStringFromCGRect(strip));
     // Keep YouTube's row order even when iOS opens the menu upward.
     if (@available(iOS 16.0, *)) button.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
     if (elements.count == 0) return NO;

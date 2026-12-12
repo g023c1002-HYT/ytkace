@@ -107,6 +107,68 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
     if (!UIEdgeInsetsEqualToEdgeInsets(host.additionalSafeAreaInsets, extra)) host.additionalSafeAreaInsets = extra;
 }
 
+#pragma mark - Showing and hiding
+
+// The system tab bar slides in and out the way it does in native apps:
+// UITabBarController's own setTabBarHidden:animated: (iOS 18) moves the
+// floating bar off its edge (the vertical bar off the side, the bottom bar
+// off the bottom). Called by name: the CI SDK may predate it. Older systems
+// get the same motion from a slide of the whole host view.
+static BOOL DUOTabBarIsShown(UITabBarController *controller) {
+    if (!controller.isViewLoaded || controller.view.hidden) return NO;
+    SEL isHidden = NSSelectorFromString(@"isTabBarHidden");
+    if ([controller respondsToSelector:isHidden]) return !((BOOL (*)(id, SEL))objc_msgSend)(controller, isHidden);
+    return YES;
+}
+
+static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BOOL shown) {
+    UIView *view = controller.view;
+    SEL setHidden = NSSelectorFromString(@"setTabBarHidden:animated:");
+    SEL isHidden = NSSelectorFromString(@"isTabBarHidden");
+    if ([controller respondsToSelector:setHidden] && [controller respondsToSelector:isHidden]) {
+        BOOL hiddenNow = view.hidden || ((BOOL (*)(id, SEL))objc_msgSend)(controller, isHidden);
+        if (shown) {
+            if (view.hidden) {
+                // Start off screen, then slide in.
+                ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, YES, NO);
+                view.alpha = 1.0;
+                view.transform = CGAffineTransformIdentity;
+                view.hidden = NO;
+                [view layoutIfNeeded];
+            }
+            if (hiddenNow) ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, NO, YES);
+        } else if (!hiddenNow) {
+            ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(controller, setHidden, YES, YES);
+        }
+        return;
+    }
+    CGFloat distance = DUOVerticalBarColumnWidth + 16.0;
+    CGAffineTransform away = edge == 2 ? CGAffineTransformMakeTranslation(distance, 0)
+        : edge == 1 ? CGAffineTransformMakeTranslation(-distance, 0)
+        : CGAffineTransformMakeTranslation(0, 120.0);
+    if (shown) {
+        if (view.hidden) {
+            view.transform = away;
+            view.alpha = 1.0;
+            view.hidden = NO;
+        }
+        if (CGAffineTransformIsIdentity(view.transform)) return;
+        [UIView animateWithDuration:0.45 delay:0.0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{ view.transform = CGAffineTransformIdentity; } completion:nil];
+    } else {
+        [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{ view.transform = away; }
+                         completion:^(BOOL finished) {
+            if (finished && !CGAffineTransformIsIdentity(view.transform)) {
+                view.hidden = YES;
+                view.transform = CGAffineTransformIdentity;
+            }
+        }];
+    }
+}
+
 #pragma mark - Mirrored tab bar
 
 @interface DUOMirroredTabBar () <UITabBarControllerDelegate>
@@ -138,7 +200,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 }
 
 - (BOOL)showing {
-    return self.controller.parentViewController != nil && !self.controller.view.hidden;
+    return self.controller.parentViewController != nil && DUOTabBarIsShown(self.controller);
 }
 
 - (UIView *)hostView {
@@ -191,13 +253,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
         controller.selectedIndex = selectedIndex;
     }
 
-    if (controller.view.hidden || controller.view.alpha < 1.0) {
-        BOOL wasHidden = controller.view.hidden;
-        if (wasHidden) controller.view.alpha = 0.0;
-        controller.view.hidden = NO;
-        [UIView animateWithDuration:0.2 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState
-                         animations:^{ controller.view.alpha = 1.0; } completion:nil];
-    }
+    DUOSetTabBarShown(controller, edge, YES);
     DUOReserveColumn(controller, window, edge);
     if (!CGRectEqualToRect(controller.view.frame, root.view.bounds)) controller.view.frame = root.view.bounds;
     if (root.view.subviews.lastObject != controller.view) [root.view bringSubviewToFront:controller.view];
@@ -215,7 +271,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
         self.rebuildScheduled = NO;
         UITabBarController *controller = self.controller;
         UIViewController *root = controller.parentViewController;
-        if (root == nil || controller.view.hidden || DUOVerticalBarEdge(controller.view.window) == 0) return;
+        if (root == nil || !DUOTabBarIsShown(controller) || DUOVerticalBarEdge(controller.view.window) == 0) return;
         for (UIView *outer in controller.view.subviews) {
             for (UIView *view in outer.subviews) {
                 if ([NSStringFromClass(view.class) containsString:@"FloatingBarContainer"]) return;
@@ -244,15 +300,8 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 }
 
 - (void)hide {
-    if (!self.controller.isViewLoaded) return;
-    UIView *view = self.controller.view;
-    if (view.hidden) return;
-    [UIView animateWithDuration:0.15 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{ view.alpha = 0.0; }
-                     completion:^(BOOL finished) {
-        // A showTabs: during the fade brings the alpha back; leave it shown.
-        if (finished && view.alpha < 0.01) view.hidden = YES;
-    }];
+    if (!DUOTabBarIsShown(self.controller)) return;
+    DUOSetTabBarShown(self.controller, DUOVerticalBarEdge(self.controller.view.window), NO);
 }
 
 - (void)tabBarController:(UITabBarController *)tabBarController
