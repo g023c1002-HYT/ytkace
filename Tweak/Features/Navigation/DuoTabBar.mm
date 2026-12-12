@@ -231,6 +231,11 @@ static void YTKACEFloatingMoveToWindow(UIView *self, SEL _cmd) {
     YTKACEScheduleDuoTabs(self);
 }
 
+// Called from DuoStatusBar.mm right before the vertical bar is turned off.
+void YTKACEDuoTabsHideNow(void) {
+    [YTKACEDuoTabs hide];
+}
+
 // Called from DuoStatusBar.mm when the watch page opens or closes, which does
 // not lay out YouTube's bar.
 void YTKACEDuoTabsRefresh(void) {

@@ -114,7 +114,6 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 // own setTabBarHidden:animated: doesn't move the Duo's vertical bar, so the host
 // view slides instead, on a spring.
 static BOOL DUOTabBarIsShown(UITabBarController *controller) {
-    // Sliding out counts as hidden already, so a show during the slide turns it round.
     return controller.isViewLoaded && !controller.view.hidden &&
         CGAffineTransformIsIdentity(controller.view.transform);
 }
@@ -125,7 +124,10 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
     CGAffineTransform away = edge == 2 ? CGAffineTransformMakeTranslation(distance, 0)
         : edge == 1 ? CGAffineTransformMakeTranslation(-distance, 0)
         : CGAffineTransformMakeTranslation(0, 120.0);
+    static __weak UIView *leaving;
     if (shown) {
+        // A picture still sliding out gives way to the real bar.
+        [leaving removeFromSuperview];
         if (view.hidden) {
             view.transform = away;
             view.alpha = 1.0;
@@ -136,15 +138,26 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
                             options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                          animations:^{ view.transform = CGAffineTransformIdentity; } completion:nil];
     } else {
+        // A picture of the bar slides away and the real one is hidden at once, so
+        // whatever the system does to the real bar meanwhile (with the vertical bar
+        // turned off it becomes a bottom bar) never shows.
+        UIView *picture = view.superview != nil ? [view snapshotViewAfterScreenUpdates:NO] : nil;
+        if (picture != nil) {
+            [leaving removeFromSuperview];
+            picture.userInteractionEnabled = NO;
+            picture.bounds = view.bounds;
+            picture.center = view.center;
+            picture.transform = view.transform;
+            [view.superview insertSubview:picture aboveSubview:view];
+            leaving = picture;
+        }
+        view.hidden = YES;
+        view.transform = CGAffineTransformIdentity;
+        if (picture == nil) return;
         [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
                             options:UIViewAnimationOptionBeginFromCurrentState
-                         animations:^{ view.transform = away; }
-                         completion:^(BOOL finished) {
-            if (finished && !CGAffineTransformIsIdentity(view.transform)) {
-                view.hidden = YES;
-                view.transform = CGAffineTransformIdentity;
-            }
-        }];
+                         animations:^{ picture.transform = away; }
+                         completion:^(__unused BOOL finished) { [picture removeFromSuperview]; }];
     }
 }
 

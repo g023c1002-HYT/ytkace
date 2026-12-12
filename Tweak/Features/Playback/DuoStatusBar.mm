@@ -62,6 +62,7 @@ BOOL YTKACEDuoWatchCollapsedRecently(void) {
 }
 
 void YTKACEDuoTabsRefresh(void);
+void YTKACEDuoTabsHideNow(void);
 
 // Read by NavigationBehaviorHooks.mm, so whichever view controller YouTube
 // asks about the status bar (YTAppViewController on newer builds) hides it too.
@@ -260,6 +261,9 @@ static BOOL YTKACESystemVerticalBarControl(void) {
 
 static void YTKACESetVerticalBarOff(UIWindow *window, BOOL off) {
     if (off == YTKACEVerticalBarOff) return;
+    // The tab bar goes first, at once: with the bar off the system turns it into a
+    // bottom bar, which showed for a moment while it slid away.
+    if (off) YTKACEDuoTabsHideNow();
     YTKACEVerticalBarOff = off;
     YTKACEDebugLog(@"duo-status", @"vertical bar %@", off ? @"off (watch page)" : @"back");
     SEL update = NSSelectorFromString(@"setNeedsUpdateOfVerticalBarConfiguration");
@@ -304,9 +308,9 @@ static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
     }
     if (YTKACESystemVerticalBarControl()) {
         // iOS 27.1's own switch: the system removes the bar, its column from the safe
-        // area, and turns the status bar back to the top, animated. Nothing to hide or
-        // give back by hand.
-        hide = NO;
+        // area, and turns the status bar back to the top, animated. Nothing to give
+        // back by hand. The status bar that comes back along the top is hidden (with the
+        // Duo status bar option on), as video apps do: shown, it pushed the video down.
         YTKACESetVerticalBarOff(window, closedOpenWatch);
     } else {
         YTKACEReclaimBarColumn(watch, closedOpenWatch ? (edge != 0 ? edge : 2) : 0, coordinator);
