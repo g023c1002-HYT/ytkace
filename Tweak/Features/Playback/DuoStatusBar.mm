@@ -237,6 +237,48 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
     }
 }
 
+// iOS 27.1: UIViewController.preferredVerticalBarBehavior. Returning Disabled (1)
+// takes the vertical bar away: its column leaves the safe area and the status bar
+// goes back to the top edge, with the system's own animation. UIKit's header names
+// a fullscreen video player as the case for it. While the watch page is open on the
+// closed screen, every view controller in the app answers Disabled (the preference
+// flows up to the window, or to the nearest presentation, such as a sheet).
+static BOOL YTKACEVerticalBarOff;
+static IMP YTKACEOrigVerticalBarBehavior;
+
+static NSInteger YTKACEVerticalBarBehavior(UIViewController *self, SEL _cmd) {
+    if (YTKACEVerticalBarOff) return 1;
+    return YTKACEOrigVerticalBarBehavior != NULL
+        ? ((NSInteger (*)(id, SEL))YTKACEOrigVerticalBarBehavior)(self, _cmd) : 0;
+}
+
+static BOOL YTKACESystemVerticalBarControl(void) {
+    return YTKACEOrigVerticalBarBehavior != NULL &&
+        [UIViewController instancesRespondToSelector:NSSelectorFromString(@"setNeedsUpdateOfVerticalBarConfiguration")] &&
+        YTKACEDuoColumnScope() != 3;
+}
+
+static void YTKACESetVerticalBarOff(UIWindow *window, BOOL off) {
+    if (off == YTKACEVerticalBarOff) return;
+    YTKACEVerticalBarOff = off;
+    YTKACEDebugLog(@"duo-status", @"vertical bar %@", off ? @"off (watch page)" : @"back");
+    SEL update = NSSelectorFromString(@"setNeedsUpdateOfVerticalBarConfiguration");
+    NSMutableArray<UIWindow *> *windows = [NSMutableArray array];
+    if (window != nil) [windows addObject:window];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *candidate in ((UIWindowScene *)scene).windows) {
+            if (![windows containsObject:candidate]) [windows addObject:candidate];
+        }
+    }
+    for (UIWindow *each in windows) {
+        for (UIViewController *c = each.rootViewController; c != nil; c = c.presentedViewController) {
+            if ([c respondsToSelector:update]) ((void (*)(id, SEL))objc_msgSend)(c, update);
+        }
+    }
+    YTKACEDuoTabsRefresh();
+}
+
 static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
                                              id<UIViewControllerTransitionCoordinator> coordinator) {
     BOOL hide = NO;
@@ -255,10 +297,20 @@ static void YTKACEUpdateDuoStatusBarAnimated(UIViewController *watch,
         CGSize size = transitioning ? YTKACETransitionSize : window.bounds.size;
         BOOL closed = (window != nil || transitioning) && MAX(size.width, size.height) < 800.0;
         // The vertical bar's edge also lags the fold; a closed Duo always has it.
-        closedOpenWatch = closed && (edge != 0 || transitioning);
+        // With the bar turned off for the watch page the edge reads 0; that's ours,
+        // not the screen opening, so it still counts as the closed screen's bar.
+        closedOpenWatch = closed && (edge != 0 || transitioning || YTKACEVerticalBarOff);
         hide = closedOpenWatch && YTKACEFeatureEnabled(YTKACEDuoStatusBarHiddenKey);
     }
-    YTKACEReclaimBarColumn(watch, closedOpenWatch ? (edge != 0 ? edge : 2) : 0, coordinator);
+    if (YTKACESystemVerticalBarControl()) {
+        // iOS 27.1's own switch: the system removes the bar, its column from the safe
+        // area, and turns the status bar back to the top, animated. Nothing to hide or
+        // give back by hand.
+        hide = NO;
+        YTKACESetVerticalBarOff(window, closedOpenWatch);
+    } else {
+        YTKACEReclaimBarColumn(watch, closedOpenWatch ? (edge != 0 ? edge : 2) : 0, coordinator);
+    }
     if (YTKACEDebugLogsEnabled()) {
         static NSString *last;
         NSString *line = [NSString stringWithFormat:@"layout=%lld expanded=%d edge=%ld hide=%d enabled=%d",
@@ -570,6 +622,10 @@ static BOOL YTKACESheetStatusHidden(UIViewController *self, SEL _cmd) {
 
 void YTKACEInstallDuoStatusBarHooks(void) {
     if (!DUOIsDuo()) return;
+    if ([UIViewController instancesRespondToSelector:NSSelectorFromString(@"preferredVerticalBarBehavior")]) {
+        YTKACEInstallInstanceHook(@"UIViewController", @"preferredVerticalBarBehavior",
+                                  (IMP)YTKACEVerticalBarBehavior, &YTKACEOrigVerticalBarBehavior);
+    }
     YTKACEInstallWatchTransitionHooks();
     YTKACESheetStatusOriginals = [NSMutableDictionary dictionary];
     for (NSString *name in @[@"YTBottomSheetController", @"YTContextualSheetViewController",

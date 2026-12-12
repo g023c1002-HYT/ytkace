@@ -128,6 +128,24 @@ static void YTKACEUpdateDuoTabs(UIView *bar) {
     BOOL showing = !expanded && (DUOViewShowing(bar) || collapsing);
     NSArray<UIView *> *items = enabled && showing ? YTKACEBarItems(bar) : @[];
     NSInteger edge = DUOVerticalBarEdge(bar.window);
+    // The closed screen always has the vertical bar, except while the watch page has
+    // it turned off (DuoStatusBar.mm). Right after it's turned back on the edge can
+    // still read 0 for a moment; showing then would put the tabs in a bottom bar and
+    // move them a moment later. Wait for the bar instead.
+    CGSize windowSize = bar.window.bounds.size;
+    BOOL closedScreen = bar.window != nil && MAX(windowSize.width, windowSize.height) < 800.0;
+    static NSUInteger waits;
+    if (!(closedScreen && edge == 0 && !expanded && enabled)) waits = 0;
+    if (closedScreen && edge == 0 && !expanded && enabled) {
+        if (waits++ < 12) {
+            __weak UIView *weakBar = bar;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIView *strong = weakBar;
+                if (strong != nil) YTKACEUpdateDuoTabs(strong);
+            });
+            return;
+        }
+    }
     // Unfolded portrait has no vertical bar; on a Duo the system's floating
     // bottom tab bar takes YouTube's tabs there, so every pose has the same
     // bar. Other iPhones keep YouTube's own bar.
