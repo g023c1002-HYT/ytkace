@@ -120,6 +120,9 @@ static BOOL DUOTabBarIsShown(UITabBarController *controller) {
 
 static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BOOL shown) {
     UIView *view = controller.view;
+    // On the Duo the tabs are drawn in the system's vertical bar, which kept taking
+    // taps after the bar was put away. Put away, the tab bar takes none.
+    controller.tabBar.userInteractionEnabled = shown;
     CGFloat distance = DUOVerticalBarColumnWidth + 16.0;
     CGAffineTransform away = edge == 2 ? CGAffineTransformMakeTranslation(distance, 0)
         : edge == 1 ? CGAffineTransformMakeTranslation(-distance, 0)
@@ -302,8 +305,16 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
     DUOSetTabBarShown(self.controller, DUOVerticalBarEdge(self.controller.view.window), NO);
 }
 
+// A tap that still reaches a put-away bar (the system's vertical bar keeps its
+// buttons' places) selects nothing.
+- (BOOL)tabBarController:(UITabBarController *)tabBarController
+    shouldSelectViewController:(UIViewController *)viewController {
+    return DUOTabBarIsShown(tabBarController);
+}
+
 - (void)tabBarController:(UITabBarController *)tabBarController
     didSelectViewController:(UIViewController *)viewController {
+    if (!DUOTabBarIsShown(tabBarController)) return;
     NSUInteger index = [tabBarController.viewControllers indexOfObject:viewController];
     if (index != NSNotFound && self.selectHandler) self.selectHandler(index);
 }
