@@ -28,11 +28,7 @@ static const long long YTKACEWatchLayoutOpen = 2;
 static __weak UIViewController *YTKACELastWatch;
 static long long YTKACELastWatchLayout;
 static BOOL YTKACEStatusHidden;
-static __weak UIView *YTKACELastPlayer;
 static CFTimeInterval YTKACECollapseTime;
-// Where the status items end while they show. Hidden, only the camera is left
-// and the area shrinks, which would otherwise bring the status bar back.
-static CGFloat YTKACEStatusBottom;
 
 BOOL YTKACEDuoWatchCollapsedRecently(void) {
     return YTKACECollapseTime > 0 && CACurrentMediaTime() - YTKACECollapseTime < 0.8;
@@ -80,20 +76,15 @@ static void YTKACEUpdateDuoStatusBar(UIViewController *watch) {
     if (YTKACEFeatureEnabled(YTKACEDuoStatusBarHiddenKey) && YTKACEDuoWatchExpanded()) {
         UIWindow *window = watch.isViewLoaded ? watch.view.window : nil;
         edge = DUOVerticalBarEdge(window);
-        // Only with the vertical bar's column, where the status items sit
-        // beside the video; unfolded portrait keeps its normal status bar.
-        hide = edge != 0;
-        // With the player known, only while the video actually runs under
-        // the status items (unfolded landscape keeps the video clear of them).
-        UIView *player = YTKACELastPlayer;
-        CGRect items = hide ? DUOStatusItemsFrame(window) : CGRectNull;
-        if (hide && player.window == window && !CGRectIsNull(items)) {
-            if (!YTKACEStatusHidden) YTKACEStatusBottom = CGRectGetMaxY(items);
-            CGRect video = [player convertRect:player.bounds toView:window];
-            BOOL besideColumn = CGRectGetMaxX(video) > CGRectGetMinX(items) &&
-                CGRectGetMinX(video) < CGRectGetMaxX(items);
-            hide = besideColumn && CGRectGetMinY(video) < YTKACEStatusBottom && CGRectGetMaxY(video) > 0.0;
-        }
+        // Only on the closed (folded) screen, where the status items sit at
+        // the top of the vertical bar column right over the video. Open, the
+        // status bar stays: hiding it there changed the space YouTube lays the
+        // watch page and the miniplayer out in, so switching between them
+        // jumped. Same closed test as FullscreenControls.mm (longest side
+        // under 800 pt; closed 466 x 678, open 951 x 669).
+        CGSize size = window.bounds.size;
+        BOOL closed = window != nil && MAX(size.width, size.height) < 800.0;
+        hide = edge != 0 && closed;
     }
     if (YTKACEDebugLogsEnabled()) {
         static NSString *last;
@@ -136,7 +127,6 @@ void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
 // without a new watch layout.
 void YTKACEDuoStatusBarPlayerLayout(UIView *player) {
     if (player.window == nil) return;
-    YTKACELastPlayer = player;
     if (YTKACEDebugLogsEnabled()) {
         // For size jumps between the miniplayer and the watch page: every
         // change in the player's frame or the window's safe area.
