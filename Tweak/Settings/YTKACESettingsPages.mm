@@ -1582,7 +1582,8 @@ static NSArray *YTKACEFilterDeviceRows(NSArray *sections) {
             @"YTKACE.Preference.Player.DuoStatusBarHidden",
             @"YTKACE.Preference.Player.AutoFullscreenDuoOpenOnly",
             @"YTKACE.Preference.Player.FullscreenOnUnfold",
-            @"YTKACE.Preference.Player.DuoAvoidCameraHole"
+            @"YTKACE.Preference.Player.DuoAvoidCameraHole",
+            @"YTKACE.Preference.Experimental.DuoTwoColumnFeed"
         ]];
     }
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) {
@@ -1850,6 +1851,17 @@ static NSDictionary *YTKACESponsorBlockDefinition(void) {
         [titles addObject:YTKACELocalized([definition[@"title"] uppercaseString])];
     }
     return YTKACEPageDefinition(@"sponsorblock", @"SponsorBlock", sections, titles);
+}
+
+// Features still being tried out. They can change or go away.
+static NSDictionary *YTKACEExperimentalDefinition(void) {
+    return YTKACEPageDefinition(@"experimental", @"Experimental", @[
+        @[
+            YTKACEToggleDetail(@"iPhone Duo Two-Column Feed",
+                @"On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app.",
+                @"YTKACE.Preference.Experimental.DuoTwoColumnFeed")
+        ]
+    ], @[@""]);
 }
 
 static NSDictionary *YTKACEPlayerDefinition(void) {
@@ -2700,7 +2712,8 @@ NSArray<NSDictionary *> *YTKACESettingsMenu(void) {
         @{@"header": @"APP", @"rows": @[
             @{@"id": @"downloads", @"title": @"Downloads", @"detail": @"Download button, where to save, and storage", @"symbol": @"arrow.down.circle"},
             @{@"id": @"backup", @"title": @"Backup", @"detail": @"Back up and restore settings and downloads", @"symbol": @"arrow.clockwise.icloud"},
-            @{@"id": @"general", @"title": @"General", @"detail": @"Language, appearance, privacy, and prompts", @"symbol": @"gearshape"}
+            @{@"id": @"general", @"title": @"General", @"detail": @"Language, appearance, privacy, and prompts", @"symbol": @"gearshape"},
+            @{@"id": @"experimental", @"title": @"Experimental", @"detail": @"Features still being tried out", @"symbol": @"flask"}
         ]}
     ];
 }
@@ -2719,6 +2732,7 @@ static NSDictionary *YTKACEDefinitionForPage(NSString *pageID) {
     if ([pageID isEqualToString:@"general"]) return YTKACEGeneralDefinition();
     if ([pageID isEqualToString:@"downloads"]) return YTKACEDownloadsDefinition();
     if ([pageID isEqualToString:@"backup"]) return YTKACEBackupDefinition();
+    if ([pageID isEqualToString:@"experimental"]) return YTKACEExperimentalDefinition();
     return nil;
 }
 

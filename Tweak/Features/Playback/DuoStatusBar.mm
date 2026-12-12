@@ -270,6 +270,11 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
     };
     if (coordinator != nil) {
         [coordinator animateAlongsideTransition:^(__unused id context) { apply(); } completion:nil];
+    } else if (edge != 0) {
+        // Opening: at once, before YouTube works out its opening animation, so the
+        // video grows straight to the full width (animated in, it grew first to the
+        // narrow width and overlapped as it widened).
+        [UIView performWithoutAnimation:apply];
     } else if (target != nil) {
         [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
                             options:UIViewAnimationOptionBeginFromCurrentState animations:apply completion:nil];

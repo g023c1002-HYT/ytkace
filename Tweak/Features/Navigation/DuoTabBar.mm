@@ -155,21 +155,33 @@ static BOOL YTKACEDuoWindowOverlay(UIWindow *window) {
     for (UIView *sub in window.subviews) {
         if (sub == rootView || [rootView isDescendantOfView:sub] || sub.hidden || sub.alpha < 0.01) continue;
         if (![NSStringFromClass(sub.class) containsString:@"TransitionView"]) continue;
+        // YTKACE's hidden card under a native menu sits in a container that takes no
+        // touches; that's not something over the app.
+        if (!sub.userInteractionEnabled) continue;
         for (UIView *content in sub.subviews) {
-            if (content.hidden || content.alpha < 0.01) continue;
+            if (content.hidden || content.alpha < 0.01 || !content.userInteractionEnabled) continue;
             CGRect frame = [content convertRect:content.bounds toView:window];
             if (CGRectGetWidth(frame) * CGRectGetHeight(frame) < area * 0.2) continue;
-            // YTKACE's hidden card under a native menu, YouTube's small cards.
-            BOOL card = NO;
-            for (UIResponder *r = content; r != nil; r = r.nextResponder) {
-                if ([r isKindOfClass:UIViewController.class]) {
-                    NSString *name = NSStringFromClass(r.class);
-                    card = [name containsString:@"Contextual"] || [name containsString:@"Popover"] ||
-                        [r isKindOfClass:UIAlertController.class];
+            // The presented view controller's own view, found a few levels down: it
+            // decides (hidden card, a menu's card, a popover, an alert: not covering).
+            UIViewController *presented = nil;
+            NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:content];
+            for (NSUInteger visited = 0; queue.count != 0 && visited < 40 && presented == nil; visited++) {
+                UIView *view = queue.firstObject;
+                [queue removeObjectAtIndex:0];
+                if ([view.nextResponder isKindOfClass:UIViewController.class]) {
+                    presented = (UIViewController *)view.nextResponder;
                     break;
                 }
+                [queue addObjectsFromArray:view.subviews];
             }
-            if (!card) return YES;
+            if (presented == nil) continue;
+            NSString *name = NSStringFromClass(presented.class);
+            if ([name containsString:@"Contextual"] || [name containsString:@"Popover"] ||
+                [presented isKindOfClass:UIAlertController.class]) continue;
+            if (!presented.isViewLoaded || presented.view.alpha < 0.01 || presented.view.hidden ||
+                !presented.view.userInteractionEnabled) continue;
+            return YES;
         }
     }
     return NO;
@@ -186,7 +198,7 @@ static BOOL YTKACEDuoCoveredByPresentation(UIWindow *window) {
         if ((contextual != Nil && [c isKindOfClass:contextual]) || (popover != Nil && [c isKindOfClass:popover])) continue;
         if (c.modalPresentationStyle == UIModalPresentationPopover) continue;
         if ([c isKindOfClass:UIAlertController.class]) continue;
-        if (!c.isViewLoaded || c.view.alpha < 0.01) continue;
+        if (!c.isViewLoaded || c.view.alpha < 0.01 || !c.view.userInteractionEnabled) continue;
         return YES;
     }
     return NO;

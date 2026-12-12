@@ -64,6 +64,7 @@ static void YTKACEInstallModules(void) {
     YTKACEInstallShortsFeedFilterHooks();
     YTKACEInstallTabBarHooks();
     YTKACEInstallDuoTabBarHooks();
+    YTKACEInstallDuoTwoColumnFeedHooks();
     YTKACEInstallDuoDeskPlayerHooks();
     YTKACEInstallDuoStatusBarHooks();
     YTKACEInstallNavigationBehaviorHooks();

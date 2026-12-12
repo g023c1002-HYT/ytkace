@@ -1319,3 +1319,8 @@ This requires a YouTube restart to take effect.";
 "Darker" = "Darker";
 "Softer" = "Softer";
 "Almost White" = "Almost White";
+
+"Experimental" = "Experimental";
+"Features still being tried out" = "Features still being tried out";
+"iPhone Duo Two-Column Feed" = "iPhone Duo Two-Column Feed";
+"On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app." = "On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app.";
