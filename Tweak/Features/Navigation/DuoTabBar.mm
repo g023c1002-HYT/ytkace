@@ -115,6 +115,17 @@ static void YTKACELogDuoDecision(UIView *bar, NSString *decision) {
 BOOL YTKACEDuoWatchExpanded(void);
 BOOL YTKACEDuoWatchCollapsedRecently(void);
 
+// YouTube's search screen has no tab bar. Its view covers YouTube's own bar without
+// moving it, so the bar still counted as showing and the system bar stayed up over
+// the search screen (until a rotation happened to move YouTube's bar).
+static __weak UIViewController *YTKACEDuoSearch;
+
+static BOOL YTKACEDuoSearchShowing(UIWindow *window) {
+    UIViewController *search = YTKACEDuoSearch;
+    return search != nil && search.isViewLoaded && search.view.window != nil &&
+        (window == nil || search.view.window == window) && !search.view.hidden;
+}
+
 static void YTKACEUpdateDuoTabs(UIView *bar) {
     BOOL enabled = YTKACEFeatureEnabled(YTKACEDuoNativeTabBarKey);
     // The open watch page covers YouTube's bar without moving or hiding it
@@ -125,7 +136,7 @@ static void YTKACEUpdateDuoTabs(UIView *bar) {
     // swapped in the system bar after. Right after a collapse, show the system
     // bar at once, while YouTube's bar is still covered.
     BOOL collapsing = YTKACEDuoWatchCollapsedRecently() && bar.window != nil && !bar.hidden && bar.alpha >= 0.01;
-    BOOL showing = !expanded && (DUOViewShowing(bar) || collapsing);
+    BOOL showing = !expanded && !YTKACEDuoSearchShowing(bar.window) && (DUOViewShowing(bar) || collapsing);
     NSArray<UIView *> *items = enabled && showing ? YTKACEBarItems(bar) : @[];
     NSInteger edge = DUOVerticalBarEdge(bar.window);
     // The closed screen always has the vertical bar, except while the watch page has
@@ -250,8 +261,60 @@ void YTKACEDuoTabsSelectionChanged(UIView *item) {
     if (bar != nil) YTKACEScheduleDuoTabs(bar);
 }
 
+// The search screen keeps the vertical bar's column empty: with the tab bar put away
+// the system could hand the column back (after a rotation the search field ran under
+// the clock), so the screen reserves it itself. Every pose with a vertical bar (closed,
+// and open in landscape) gets the same clean gap; open portrait has none.
+static void YTKACEDuoReserveSearchColumn(UIViewController *search) {
+    UIWindow *window = search.viewIfLoaded.window;
+    if (window == nil) return;
+    CGSize size = window.bounds.size;
+    BOOL openPortrait = MAX(size.width, size.height) >= 800.0 && size.width < size.height;
+    NSInteger edge = DUOVerticalBarEdge(window);
+    if (edge == 0 && !openPortrait) edge = 2;
+    UIEdgeInsets extra = UIEdgeInsetsZero;
+    if (!openPortrait) {
+        // Measured against the window, which our own additional inset doesn't change.
+        UIEdgeInsets windowSafe = window.safeAreaInsets;
+        if (edge == 2) extra.right = MAX(0.0, DUOVerticalBarColumnWidth - windowSafe.right);
+        if (edge == 1) extra.left = MAX(0.0, DUOVerticalBarColumnWidth - windowSafe.left);
+    }
+    if (!UIEdgeInsetsEqualToEdgeInsets(search.additionalSafeAreaInsets, extra)) {
+        search.additionalSafeAreaInsets = extra;
+        YTKACEDebugLog(@"duo-tabs", @"search column %@", NSStringFromUIEdgeInsets(extra));
+    }
+}
+
+static IMP YTKACEOrigSearchWillAppear, YTKACEOrigSearchWillDisappear, YTKACEOrigSearchWillLayout;
+
+static void YTKACESearchWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))YTKACEOrigSearchWillAppear)(self, _cmd, animated);
+    YTKACEDuoSearch = self;
+    // Put away at once, as the search screen comes in.
+    [YTKACEDuoTabs hide];
+    YTKACEDuoReserveSearchColumn(self);
+}
+
+static void YTKACESearchWillDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))YTKACEOrigSearchWillDisappear)(self, _cmd, animated);
+    if (YTKACEDuoSearch == self) YTKACEDuoSearch = nil;
+    UIView *bar = YTKACEDuoBar;
+    if (bar != nil) YTKACEScheduleDuoTabs(bar);
+}
+
+static void YTKACESearchWillLayout(UIViewController *self, SEL _cmd) {
+    ((void (*)(id, SEL))YTKACEOrigSearchWillLayout)(self, _cmd);
+    YTKACEDuoReserveSearchColumn(self);
+}
+
 void YTKACEInstallDuoTabBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACEInstallInstanceHook(@"YTSearchViewController", @"viewWillAppear:",
+                              (IMP)YTKACESearchWillAppear, &YTKACEOrigSearchWillAppear);
+    YTKACEInstallInstanceHook(@"YTSearchViewController", @"viewWillDisappear:",
+                              (IMP)YTKACESearchWillDisappear, &YTKACEOrigSearchWillDisappear);
+    YTKACEInstallInstanceHook(@"YTSearchViewController", @"viewWillLayoutSubviews",
+                              (IMP)YTKACESearchWillLayout, &YTKACEOrigSearchWillLayout);
     if (NSClassFromString(@"YTFloatingPivotBarView") == Nil) return;
     YTKACEInstallInstanceHook(@"YTFloatingPivotBarView", @"layoutSubviews",
                               (IMP)YTKACEFloatingLayout, &YTKACEOrigFloatingLayout);
