@@ -126,6 +126,27 @@ static BOOL YTKACEDuoSearchShowing(UIWindow *window) {
         (window == nil || search.view.window == window) && !search.view.hidden;
 }
 
+// A sheet or page presented over the app (Now Playing while casting, Settings, a
+// sheet): the system tab bar belongs to the app's root screen, but it was drawn in
+// front of the sheet and could be tapped while the sheet stayed up. It goes away
+// while anything is presented, except the menus and cards that open from a button
+// (YouTube's contextual cards, popovers, YTKACE's hidden cards under native menus).
+static BOOL YTKACEDuoCoveredByPresentation(UIWindow *window) {
+    static Class contextual, popover;
+    if (contextual == Nil) contextual = NSClassFromString(@"YTContextualSheetViewController");
+    if (popover == Nil) popover = NSClassFromString(@"YTPopoverViewController");
+    for (UIViewController *c = window.rootViewController.presentedViewController; c != nil;
+         c = c.presentedViewController) {
+        if (c.isBeingDismissed) continue;
+        if ((contextual != Nil && [c isKindOfClass:contextual]) || (popover != Nil && [c isKindOfClass:popover])) continue;
+        if (c.modalPresentationStyle == UIModalPresentationPopover) continue;
+        if ([c isKindOfClass:UIAlertController.class]) continue;
+        if (!c.isViewLoaded || c.view.alpha < 0.01) continue;
+        return YES;
+    }
+    return NO;
+}
+
 static void YTKACEUpdateDuoTabs(UIView *bar) {
     BOOL enabled = YTKACEFeatureEnabled(YTKACEDuoNativeTabBarKey);
     // The open watch page covers YouTube's bar without moving or hiding it
@@ -136,7 +157,8 @@ static void YTKACEUpdateDuoTabs(UIView *bar) {
     // swapped in the system bar after. Right after a collapse, show the system
     // bar at once, while YouTube's bar is still covered.
     BOOL collapsing = YTKACEDuoWatchCollapsedRecently() && bar.window != nil && !bar.hidden && bar.alpha >= 0.01;
-    BOOL showing = !expanded && !YTKACEDuoSearchShowing(bar.window) && (DUOViewShowing(bar) || collapsing);
+    BOOL showing = !expanded && !YTKACEDuoSearchShowing(bar.window) &&
+        !YTKACEDuoCoveredByPresentation(bar.window) && (DUOViewShowing(bar) || collapsing);
     NSArray<UIView *> *items = enabled && showing ? YTKACEBarItems(bar) : @[];
     NSInteger edge = DUOVerticalBarEdge(bar.window);
     // The closed screen always has the vertical bar, except while the watch page has
@@ -307,8 +329,44 @@ static void YTKACESearchWillLayout(UIViewController *self, SEL _cmd) {
     YTKACEDuoReserveSearchColumn(self);
 }
 
+// Presentations come and go without YouTube's bar laying out, so the tab bar is
+// looked at again whenever a presented screen appears or goes. Hooked on
+// UIViewController itself: subclasses reach it through their calls to super.
+static IMP YTKACEOrigVCWillAppear, YTKACEOrigVCDidDisappear;
+
+static void YTKACEDuoPresentationChanged(UIViewController *controller) {
+    if (controller.presentingViewController == nil) return;
+    UIView *bar = YTKACEDuoBar;
+    if (bar == nil) return;
+    if (YTKACEDuoCoveredByPresentation(bar.window)) {
+        // Away as the screen comes up, not after.
+        [YTKACEDuoTabs hide];
+    }
+    YTKACEScheduleDuoTabs(bar);
+}
+
+static void YTKACEVCWillAppear(UIViewController *self, SEL _cmd, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))YTKACEOrigVCWillAppear)(self, _cmd, animated);
+    YTKACEDuoPresentationChanged(self);
+}
+
+static void YTKACEVCDidDisappear(UIViewController *self, SEL _cmd, BOOL animated) {
+    ((void (*)(id, SEL, BOOL))YTKACEOrigVCDidDisappear)(self, _cmd, animated);
+    if (self.presentingViewController == nil && !self.isBeingDismissed) {
+        // Already gone from its presenter: look again anyway.
+        UIView *bar = YTKACEDuoBar;
+        if (bar != nil) YTKACEScheduleDuoTabs(bar);
+        return;
+    }
+    YTKACEDuoPresentationChanged(self);
+}
+
 void YTKACEInstallDuoTabBarHooks(void) {
     if (!DUOIsDuo()) return;
+    YTKACEInstallInstanceHook(@"UIViewController", @"viewWillAppear:",
+                              (IMP)YTKACEVCWillAppear, &YTKACEOrigVCWillAppear);
+    YTKACEInstallInstanceHook(@"UIViewController", @"viewDidDisappear:",
+                              (IMP)YTKACEVCDidDisappear, &YTKACEOrigVCDidDisappear);
     YTKACEInstallInstanceHook(@"YTSearchViewController", @"viewWillAppear:",
                               (IMP)YTKACESearchWillAppear, &YTKACEOrigSearchWillAppear);
     YTKACEInstallInstanceHook(@"YTSearchViewController", @"viewWillDisappear:",
