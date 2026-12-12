@@ -154,7 +154,7 @@ void YTKACEApplyAppearance(UIViewController *controller) {
     self.navigationItem.leftBarButtonItems.firstObject.title = YTKACEDebugLogsEnabled()
         ? YTKACELocalized(@"Debug: On") : YTKACELocalized(@"Debug: Off");
     NSInteger scope = [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
-    NSArray *names = @[@"Col:Both", @"Col:Win", @"Col:Watch", @"Col:Off"];
+    NSArray *names = @[@"Col:Watch", @"Col:Win", @"Col:Both", @"Col:Off"];
     self.navigationItem.leftBarButtonItems.lastObject.title = names[MAX(0, MIN(scope, 3))];
 }
 

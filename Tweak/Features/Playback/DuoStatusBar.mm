@@ -29,6 +29,8 @@ static __weak UIViewController *YTKACELastWatch;
 static long long YTKACELastWatchLayout;
 static BOOL YTKACEStatusHidden;
 static CFTimeInterval YTKACECollapseTime;
+// Top-right player buttons moved clear of the camera (see YTKACEDuoKeepTopRowClear).
+static NSHashTable<UIView *> *YTKACEShiftedTopRows;
 // The layout before a transition that YouTube may still cancel (a drag let go).
 static long long YTKACEPreTransitionLayout = -1;
 
@@ -134,8 +136,7 @@ static BOOL YTKACEInPlayerTopRow(UIView *view, UIWindow *window) {
 static NSCountedSet<NSString *> *YTKACESafeAreaAsks;
 
 // Which views get the column, switchable from the log screen while tracking this
-// down: 0 the window and the watch page, 1 the window only, 2 the watch page only,
-// 3 none (column off).
+// down: 0 the watch page only (default), 1 the window only, 2 both, 3 none.
 NSInteger YTKACEDuoColumnScope(void) {
     return [NSUserDefaults.standardUserDefaults integerForKey:@"YTKACE.Debug.DuoColumnScope"];
 }
@@ -152,7 +153,10 @@ static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     BOOL give = YES;
     NSString *why = @"";
     if (isWindow) {
-        give = scope == 0 || scope == 1;
+        // Not by default: parts of the pages under the watch page (Home's feed, as it
+        // refreshed while a new video played) laid out from the window's safe area and
+        // kept the column until scrolled.
+        give = scope == 1 || scope == 2;
         why = @"window";
     } else {
         UIView *root = YTKACEReclaimRoot;
@@ -217,6 +221,9 @@ static void YTKACEReclaimBarColumn(UIViewController *watch, NSInteger edge,
         if (root != nil) {
             YTKACENotifySafeArea(root);
             [root layoutIfNeeded];
+        }
+        if (edge == 0) {
+            for (UIView *row in YTKACEShiftedTopRows.allObjects) row.transform = CGAffineTransformIdentity;
         }
         if (edge == 0) YTKACEReclaimRoot = nil;
     };
@@ -454,6 +461,64 @@ static void YTKACEInstallWatchTransitionHooks(void) {
             }
         }
         free(methods);
+    }
+}
+
+// The player's top-right buttons (autoplay switch, cast, captions, settings) are
+// placed by the controls overlay from its own safe area, which has the column while
+// the watch page is open, so they ran under the camera. After each overlay layout,
+// the top-right group is moved back left of the column. Undone when the column is.
+
+static void YTKACECollectTopRightControls(UIView *view, CGFloat limit, CGFloat width,
+                                          NSMutableArray<UIView *> *found, NSInteger depth) {
+    if (depth > 25) return;
+    for (UIView *sub in view.subviews) {
+        if (sub.hidden || sub.alpha < 0.01) continue;
+        if ([sub isKindOfClass:UIControl.class]) {
+            CGRect frame = [sub convertRect:sub.bounds toView:nil];
+            if (CGRectGetMinY(frame) < 70.0 && CGRectGetHeight(frame) < 70.0 &&
+                CGRectGetMaxX(frame) > limit && CGRectGetMinX(frame) > width * 0.3) {
+                [found addObject:sub];
+            }
+            continue;
+        }
+        YTKACECollectTopRightControls(sub, limit, width, found, depth + 1);
+    }
+}
+
+void YTKACEDuoKeepTopRowClear(UIView *controls) {
+    if (!DUOIsDuo() || controls == nil) return;
+    if (YTKACEShiftedTopRows == nil) YTKACEShiftedTopRows = [NSHashTable weakObjectsHashTable];
+    UIWindow *window = controls.window;
+    BOOL active = YTKACEReclaimedEdge == 2 && window != nil && window == YTKACEReclaimWindow &&
+        YTKACEDuoColumnScope() != 3;
+    // Back where YouTube put them, then measure.
+    for (UIView *row in YTKACEShiftedTopRows.allObjects) {
+        if ([row isDescendantOfView:controls]) row.transform = CGAffineTransformIdentity;
+    }
+    if (!active) return;
+    CGFloat width = CGRectGetWidth(window.bounds);
+    CGFloat limit = width - DUOVerticalBarColumnWidth - 4.0;
+    NSMutableArray<UIView *> *found = [NSMutableArray array];
+    YTKACECollectTopRightControls(controls, limit, width, found, 0);
+    NSMutableSet<NSValue *> *done = [NSMutableSet set];
+    for (UIView *control in found) {
+        // The widest container along the top that holds only this right-hand group.
+        UIView *row = control;
+        for (UIView *parent = control.superview; parent != nil && parent != controls; parent = parent.superview) {
+            CGRect frame = [parent convertRect:parent.bounds toView:nil];
+            if (CGRectGetMinY(frame) >= 70.0 || CGRectGetHeight(frame) >= 80.0 ||
+                CGRectGetWidth(frame) >= width * 0.7) break;
+            row = parent;
+        }
+        NSValue *key = [NSValue valueWithNonretainedObject:row];
+        if ([done containsObject:key]) continue;
+        [done addObject:key];
+        CGFloat overlap = CGRectGetMaxX([row convertRect:row.bounds toView:nil]) - limit;
+        if (overlap <= 0.5) continue;
+        row.transform = CGAffineTransformMakeTranslation(-ceil(overlap), 0.0);
+        [YTKACEShiftedTopRows addObject:row];
+        YTKACEDebugLog(@"duo-toprow", @"moved %@ by %.0f", NSStringFromClass(row.class), ceil(overlap));
     }
 }
 
