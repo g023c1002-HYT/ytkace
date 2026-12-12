@@ -15,7 +15,8 @@ on:
         type: string
 
 permissions:
-  contents: read
+  # write: GITHUB_TOKEN can read assets on draft releases only with push access.
+  contents: write
 
 jobs:
   build:
