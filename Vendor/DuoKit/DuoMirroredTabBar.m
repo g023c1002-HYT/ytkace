@@ -191,7 +191,13 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
         controller.selectedIndex = selectedIndex;
     }
 
-    controller.view.hidden = NO;
+    if (controller.view.hidden || controller.view.alpha < 1.0) {
+        BOOL wasHidden = controller.view.hidden;
+        if (wasHidden) controller.view.alpha = 0.0;
+        controller.view.hidden = NO;
+        [UIView animateWithDuration:0.2 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{ controller.view.alpha = 1.0; } completion:nil];
+    }
     DUOReserveColumn(controller, window, edge);
     if (!CGRectEqualToRect(controller.view.frame, root.view.bounds)) controller.view.frame = root.view.bounds;
     if (root.view.subviews.lastObject != controller.view) [root.view bringSubviewToFront:controller.view];
@@ -238,7 +244,15 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 }
 
 - (void)hide {
-    if (self.controller.isViewLoaded) self.controller.view.hidden = YES;
+    if (!self.controller.isViewLoaded) return;
+    UIView *view = self.controller.view;
+    if (view.hidden) return;
+    [UIView animateWithDuration:0.15 delay:0.0 options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ view.alpha = 0.0; }
+                     completion:^(BOOL finished) {
+        // A showTabs: during the fade brings the alpha back; leave it shown.
+        if (finished && view.alpha < 0.01) view.hidden = YES;
+    }];
 }
 
 - (void)tabBarController:(UITabBarController *)tabBarController

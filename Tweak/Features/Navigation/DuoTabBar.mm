@@ -113,12 +113,19 @@ static void YTKACELogDuoDecision(UIView *bar, NSString *decision) {
 }
 
 BOOL YTKACEDuoWatchExpanded(void);
+BOOL YTKACEDuoWatchCollapsedRecently(void);
 
 static void YTKACEUpdateDuoTabs(UIView *bar) {
     BOOL enabled = YTKACEFeatureEnabled(YTKACEDuoNativeTabBarKey);
     // The open watch page covers YouTube's bar without moving or hiding it
     // (always so with forced glass), but the system bar sits above the app.
-    BOOL showing = DUOViewShowing(bar) && !YTKACEDuoWatchExpanded();
+    BOOL expanded = YTKACEDuoWatchExpanded();
+    // Collapsing the watch page slides YouTube's bar back in from off screen;
+    // waiting for it to be half on screen showed YouTube's own bar first and
+    // swapped in the system bar after. Right after a collapse, show the system
+    // bar at once, while YouTube's bar is still covered.
+    BOOL collapsing = YTKACEDuoWatchCollapsedRecently() && bar.window != nil && !bar.hidden && bar.alpha >= 0.01;
+    BOOL showing = !expanded && (DUOViewShowing(bar) || collapsing);
     NSArray<UIView *> *items = enabled && showing ? YTKACEBarItems(bar) : @[];
     NSInteger edge = DUOVerticalBarEdge(bar.window);
     // Unfolded portrait has no vertical bar; on a Duo the system's floating
@@ -130,7 +137,11 @@ static void YTKACEUpdateDuoTabs(UIView *bar) {
         YTKACELogDuoDecision(bar, [NSString stringWithFormat:@"youtube column: enabled=%d showing=%d items=%lu edge=%ld alpha=%.2f hidden=%d",
                                    enabled, showing, (unsigned long)items.count, (long)edge, bar.alpha, bar.hidden]);
         if (YTKACEDuoBar == bar || YTKACEDuoBar == nil) [YTKACEDuoTabs hide];
-        DUOSetViewCovered(bar, NO);
+        // Keep YouTube's bar covered while the system bar is only hidden for
+        // the watch page or the bar is off screen, so it never shows on its
+        // way back in.
+        BOOL keepCovered = enabled && bottomBar && YTKACEDuoBar == bar && YTKACEDuoTabs != nil;
+        DUOSetViewCovered(bar, keepCovered);
         return;
     }
     if (YTKACEDuoTabs == nil) {
