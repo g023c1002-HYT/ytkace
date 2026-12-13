@@ -16,6 +16,7 @@
 // docs/duo-playbook/tab-bar-on-vertical-bar.md.
 #import "DuoKit.h"
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 static const CGFloat DUOTabIconSide = 24;
@@ -118,8 +119,27 @@ static BOOL DUOTabBarIsShown(UITabBarController *controller) {
         CGAffineTransformIsIdentity(controller.view.transform);
 }
 
+// The app's first screen is still being laid out for a moment after launch; a slide
+// then took that layout along (placeholders grew out of the top-left corner).
+static CFTimeInterval DUOLaunchTime;
+__attribute__((constructor)) static void DUORecordLaunch(void) { DUOLaunchTime = CACurrentMediaTime(); }
+
+static BOOL DUOStillLaunching(UIView *view) {
+    return view.window == nil || CACurrentMediaTime() - DUOLaunchTime < 3.0 ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+}
+
 static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BOOL shown) {
     UIView *view = controller.view;
+    if (DUOStillLaunching(view)) {
+        controller.tabBar.userInteractionEnabled = shown;
+        view.transform = CGAffineTransformIdentity;
+        view.alpha = 1.0;
+        view.hidden = !shown;
+        return;
+    }
+    // Flush pending layout first, so only the slide is animated.
+    [view.window layoutIfNeeded];
     // On the Duo the tabs are drawn in the system's vertical bar, which kept taking
     // taps after the bar was put away. Put away, the tab bar takes none.
     controller.tabBar.userInteractionEnabled = shown;

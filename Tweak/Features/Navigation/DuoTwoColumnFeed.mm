@@ -56,8 +56,10 @@ static BOOL YTKACEClosedScreen(void) {
 // narrow pieces inside a cell).
 static NSInteger YTKACEAdjustColumns(id receiver, NSInteger columns, CGFloat width, SEL selector) {
     if (columns != 1 || width < 300.0 || width > 520.0 || !YTKACEClosedScreen()) return columns;
-    // The watch page open: its suggestions are what's being laid out.
-    const BOOL watch = YTKACEDuoWatchExpanded();
+    // The watch page open and given the bar's column (the full 466 pt): its
+    // suggestions. Home, laid out again under the open watch page (when the screen
+    // turned), still has the column taken off (382 pt).
+    const BOOL watch = YTKACEDuoWatchExpanded() && width > 430.0;
     const BOOL on = YTKACEFeatureEnabled(watch ? YTKACEDuoTwoColumnWatchKey : YTKACEDuoTwoColumnFeedKey);
     static CFTimeInterval lastLog;
     if (YTKACEDebugLogsEnabled() && CACurrentMediaTime() - lastLog > 1.0) {

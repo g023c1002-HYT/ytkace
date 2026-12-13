@@ -6,6 +6,7 @@
 #import "DuoKit.h"
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 static NSString *const YTKACEAutoFullscreenKey = @"YTKACE.Preference.Player.AutoFullscreen";
 static NSString *const YTKACEExitFullscreenKey = @"YTKACE.Preference.Player.ExitFullscreenAtEnd";
@@ -67,9 +68,24 @@ static BOOL YTKACEWatchHasLensOverlay(id receiver) {
     return lens != NULL && ivar_getTypeEncoding(lens)[0] == '@' && object_getIvar(receiver, lens) != nil;
 }
 
+// Landscape fullscreen on the closed Duo, held sideways while the phone itself is
+// upright: pulling down Notification Center and letting go made the system match the
+// phone again (portrait), and YouTube left fullscreen. While the app is inactive and
+// for a moment after, the screen stays the way it was.
+static BOOL YTKACEHoldLandscape;
+static CFTimeInterval YTKACEHoldLandscapeUntil;
+
+static BOOL YTKACEHoldingLandscape(void) {
+    return YTKACEHoldLandscape && (YTKACEHoldLandscapeUntil == 0 || CACurrentMediaTime() < YTKACEHoldLandscapeUntil);
+}
+
 static UIInterfaceOrientationMask YTKACEWatchSupportedOrientations(id receiver, SEL selector) {
     UIInterfaceOrientationMask mask =
         ((UIInterfaceOrientationMask (*)(id, SEL))OriginalWatchSupportedOrientations)(receiver, selector);
+    if (YTKACEHoldingLandscape()) {
+        UIInterfaceOrientationMask held = mask & UIInterfaceOrientationMaskLandscape;
+        return held != 0 ? held : UIInterfaceOrientationMaskLandscape;
+    }
     // The watch layer also handles fullscreen without presenting a separate controller.
     if ((mask == UIInterfaceOrientationMaskLandscape || YTKACEWatchIsFullscreen(receiver)) &&
         !YTKACEWatchHasLensOverlay(receiver)) {
@@ -257,6 +273,7 @@ static __weak id YTKACEInactiveFullscreenPlayer;
 
 static void YTKACEFullscreenWillResignActive(void) {
     YTKACEInactiveFullscreenVideo = nil;
+    YTKACEHoldLandscape = NO;
     if (!DUOIsDuo()) return;
     id player = YTKACESponsorActiveController();
     id overlay = YTKACEMainOverlay(player);
@@ -265,10 +282,17 @@ static void YTKACEFullscreenWillResignActive(void) {
     if (window != nil && !YTKACEDuoWindowIsClosed(window.bounds.size)) return;
     YTKACEInactiveFullscreenVideo = [YTKACEFullscreenVideoID(player) copy];
     YTKACEInactiveFullscreenPlayer = player;
+    if (window != nil && window.bounds.size.width > window.bounds.size.height) {
+        YTKACEHoldLandscape = YES;
+        YTKACEHoldLandscapeUntil = 0;
+    }
     YTKACEDebugLog(@"fullscreen", @"inactive while fullscreen video=%@", YTKACEInactiveFullscreenVideo);
 }
 
 static void YTKACEFullscreenDidBecomeActive(void) {
+    // Let the hold go a moment after the app is back; the phone turned after that
+    // still turns the screen as usual.
+    if (YTKACEHoldLandscape) YTKACEHoldLandscapeUntil = CACurrentMediaTime() + 1.5;
     NSString *videoID = YTKACEInactiveFullscreenVideo;
     YTKACEInactiveFullscreenVideo = nil;
     if (videoID.length == 0) return;

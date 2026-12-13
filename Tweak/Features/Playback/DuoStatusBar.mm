@@ -213,6 +213,10 @@ static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
         if (closed && !watchHandles && YTKACEDuoInPanel(self)) {
             if (insets.right >= DUOVerticalBarColumnWidth) insets.right -= DUOVerticalBarColumnWidth;
             else insets.left -= DUOVerticalBarColumnWidth;
+            if (YTKACEDebugLogsEnabled()) {
+                if (YTKACESafeAreaAsks == nil) YTKACESafeAreaAsks = [NSCountedSet set];
+                [YTKACESafeAreaAsks addObject:[NSString stringWithFormat:@"panel + %@", NSStringFromClass(self.class)]];
+            }
             return insets;
         }
     }
@@ -248,6 +252,23 @@ static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     if (YTKACEReclaimedEdge == 2) insets.right = MAX(0.0, insets.right - DUOVerticalBarColumnWidth);
     else insets.left = MAX(0.0, insets.left - DUOVerticalBarColumnWidth);
     return insets;
+}
+
+static void YTKACENotifySafeArea(UIView *root);
+
+// A panel came up over Shorts on the closed screen: its rows had laid out from the
+// safe area before the panel was known, so they're told it changed.
+void YTKACEDuoRefreshSafeArea(UIView *root) {
+    if (root == nil) return;
+    YTKACENotifySafeArea(root);
+    if (YTKACEDebugLogsEnabled()) {
+        UIWindow *window = root.window;
+        CGRect frame = window != nil ? [root convertRect:root.bounds toView:window] : root.frame;
+        YTKACEDebugLog(@"duo-panel", @"%@ frame=%@ safe=%@ asks=%@", NSStringFromClass(root.class),
+                       NSStringFromCGRect(frame), NSStringFromUIEdgeInsets(root.safeAreaInsets),
+                       [[YTKACESafeAreaAsks.allObjects filteredArrayUsingPredicate:
+                         [NSPredicate predicateWithFormat:@"SELF BEGINSWITH 'panel'"]] componentsJoinedByString:@","]);
+    }
 }
 
 // Views cache layout from the safe area; tell them it changed.

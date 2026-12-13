@@ -437,9 +437,22 @@ static void YTKACEVCDidDisappear(UIViewController *self, SEL _cmd, BOOL animated
 
 static IMP YTKACEOrigPanelLayout, YTKACEOrigPanelMoveToWindow;
 
+void YTKACEDuoRefreshSafeArea(UIView *root);
+
 static void YTKACEDuoPanelChanged(UIView *panel) {
     if (YTKACEDuoPanels == nil) YTKACEDuoPanels = [NSHashTable weakObjectsHashTable];
-    if (panel.window != nil) [YTKACEDuoPanels addObject:panel];
+    if (panel.window != nil && ![YTKACEDuoPanels containsObject:panel]) {
+        [YTKACEDuoPanels addObject:panel];
+        // Its rows may have laid out before it was known as a panel.
+        __weak UIView *weakPanel = panel;
+        dispatch_async(dispatch_get_main_queue(), ^{ YTKACEDuoRefreshSafeArea(weakPanel); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIView *strong = weakPanel;
+            if (strong.window != nil) YTKACEDuoRefreshSafeArea(strong);
+        });
+    } else if (panel.window == nil) {
+        [YTKACEDuoPanels removeObject:panel];
+    }
     UIView *bar = YTKACEDuoBar;
     if (bar == nil) return;
     if (YTKACEDuoPanelShowing(bar.window)) [YTKACEDuoTabs hide];
