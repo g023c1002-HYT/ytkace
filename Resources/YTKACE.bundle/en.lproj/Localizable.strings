@@ -1323,4 +1323,6 @@ This requires a YouTube restart to take effect.";
 "Experimental" = "Experimental";
 "Features still being tried out" = "Features still being tried out";
 "iPhone Duo Two-Column Feed" = "iPhone Duo Two-Column Feed";
-"On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app." = "On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app.";
+"On the closed screen, Home and other feeds show two videos per row instead of one. Takes effect after reopening the app." = "On the closed screen, Home and other feeds show two videos per row instead of one. Takes effect after reopening the app.";
+"iPhone Duo Two-Column Suggestions" = "iPhone Duo Two-Column Suggestions";
+"Suggestions under a video on the closed screen also show two per row. Still unfinished: some rows show only one video. Takes effect after reopening the app." = "Suggestions under a video on the closed screen also show two per row. Still unfinished: some rows show only one video. Takes effect after reopening the app.";

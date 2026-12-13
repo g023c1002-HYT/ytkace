@@ -137,6 +137,19 @@ static BOOL YTKACEDuoSearchShowing(UIWindow *window) {
 // view controllers, so they're followed directly.
 static NSHashTable<UIView *> *YTKACEDuoPanels;
 
+// A view inside an engagement panel (comments, description, Now Playing) on screen.
+// The tab bar is put away while one shows, so the panel may use the bar's column
+// (DuoStatusBar.mm's safe-area hook asks).
+BOOL YTKACEDuoInPanel(UIView *view) {
+    UIWindow *window = view.window;
+    if (window == nil || YTKACEDuoPanels.count == 0) return NO;
+    for (UIView *panel in YTKACEDuoPanels.allObjects) {
+        if (panel.window != window || panel.hidden || CGRectGetHeight(panel.bounds) < 80.0) continue;
+        if (view == panel || [view isDescendantOfView:panel]) return YES;
+    }
+    return NO;
+}
+
 static BOOL YTKACEDuoPanelShowing(UIWindow *window) {
     for (UIView *panel in YTKACEDuoPanels.allObjects) {
         if (panel.window == nil || panel.window != window) continue;

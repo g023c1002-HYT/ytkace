@@ -221,6 +221,9 @@ static void YTKACEWatchTransitionToSize(UIViewController *receiver, SEL selector
     // DuoStatusBar.mm hides the status bar along with a fold (a method is hooked once).
     YTKACEDuoStatusBarWillTransition(receiver, size, coordinator);
     UIWindow *window = receiver.viewIfLoaded.window;
+    YTKACEDebugLog(@"fullscreen", @"watch size %.0fx%.0f -> %.0fx%.0f state=%ld",
+                   window.bounds.size.width, window.bounds.size.height, size.width, size.height,
+                   (long)UIApplication.sharedApplication.applicationState);
     const BOOL unfolding = DUOIsDuo() && YTKACEFeatureEnabled(@"YTKACE.Preference.Player.FullscreenOnUnfold") &&
         window != nil && YTKACEDuoWindowIsClosed(window.bounds.size) && !YTKACEDuoWindowIsClosed(size);
     id player = unfolding ? YTKACESponsorActiveController() : nil;
@@ -243,6 +246,45 @@ static void YTKACEWatchTransitionToSize(UIViewController *receiver, SEL selector
         if (YTKACEPlayerIsFullscreen(current)) return;
         if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
         YTKACEToggleFullscreen(strong, @"unfold");
+    });
+}
+
+// Notification Center or Control Center pulled down over a fullscreen video on the
+// closed Duo screen: YouTube dropped out of fullscreen while the app was inactive.
+// Remember the video when the app goes inactive and put it back when it returns.
+static NSString *YTKACEInactiveFullscreenVideo;
+static __weak id YTKACEInactiveFullscreenPlayer;
+
+static void YTKACEFullscreenWillResignActive(void) {
+    YTKACEInactiveFullscreenVideo = nil;
+    if (!DUOIsDuo()) return;
+    id player = YTKACESponsorActiveController();
+    id overlay = YTKACEMainOverlay(player);
+    if (overlay == nil || !YTKACEPlayerIsFullscreen(overlay)) return;
+    UIWindow *window = [player isKindOfClass:UIViewController.class] ? ((UIViewController *)player).viewIfLoaded.window : nil;
+    if (window != nil && !YTKACEDuoWindowIsClosed(window.bounds.size)) return;
+    YTKACEInactiveFullscreenVideo = [YTKACEFullscreenVideoID(player) copy];
+    YTKACEInactiveFullscreenPlayer = player;
+    YTKACEDebugLog(@"fullscreen", @"inactive while fullscreen video=%@", YTKACEInactiveFullscreenVideo);
+}
+
+static void YTKACEFullscreenDidBecomeActive(void) {
+    NSString *videoID = YTKACEInactiveFullscreenVideo;
+    YTKACEInactiveFullscreenVideo = nil;
+    if (videoID.length == 0) return;
+    __weak id weakPlayer = YTKACEInactiveFullscreenPlayer;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id strong = weakPlayer;
+        id overlay = YTKACEMainOverlay(strong);
+        if (overlay == nil || ![YTKACEFullscreenVideoID(strong) isEqualToString:videoID]) return;
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+        if (YTKACEPlayerIsFullscreen(overlay)) {
+            YTKACEDebugLog(@"fullscreen", @"active again, still fullscreen");
+            return;
+        }
+        UIWindow *window = [strong isKindOfClass:UIViewController.class] ? ((UIViewController *)strong).viewIfLoaded.window : nil;
+        if (window != nil && !YTKACEDuoWindowIsClosed(window.bounds.size)) return;
+        YTKACEToggleFullscreen(strong, @"restore");
     });
 }
 
@@ -290,6 +332,13 @@ void YTKACEInstallFullscreenHooks(void) {
             YTKACEInstallInstanceHook(watchLayer, @"viewWillTransitionToSize:withTransitionCoordinator:",
                                       (IMP)YTKACEWatchTransitionToSize, &OriginalWatchTransitionToSize);
         }
+    }
+
+    if (DUOIsDuo()) {
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { YTKACEFullscreenWillResignActive(); }];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+            queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { YTKACEFullscreenDidBecomeActive(); }];
     }
 
     static YTKACEFullscreenObserver *observer;

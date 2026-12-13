@@ -1306,4 +1306,6 @@ This requires a YouTube restart to take effect." = "✅ 再生の復帰機能は
 "Experimental" = "実験的機能";
 "Features still being tried out" = "試験中の機能";
 "iPhone Duo Two-Column Feed" = "iPhone Duo 2列フィード";
-"On the closed screen, feeds show two videos per row instead of one. Takes effect after reopening the app." = "閉じた画面で、フィードの動画を1列ではなく2列で表示します。アプリを開き直すと反映されます。";
+"On the closed screen, Home and other feeds show two videos per row instead of one. Takes effect after reopening the app." = "閉じた画面で、ホームなどのフィードの動画を1列ではなく2列で表示します。アプリを開き直すと反映されます。";
+"iPhone Duo Two-Column Suggestions" = "iPhone Duo 2列おすすめ";
+"Suggestions under a video on the closed screen also show two per row. Still unfinished: some rows show only one video. Takes effect after reopening the app." = "閉じた画面で、動画の下のおすすめも2列で表示します。未完成のため、1本しか表示されない行があります。アプリを開き直すと反映されます。";

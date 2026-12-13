@@ -100,9 +100,20 @@ static void YTKACERefreshStatusBar(UIViewController *watch, id<UIViewControllerT
     };
     if (coordinator != nil) {
         [coordinator animateAlongsideTransition:^(__unused id context) { update(); } completion:nil];
-    } else {
-        [UIView animateWithDuration:0.2 animations:update];
+        return;
     }
+    // Layout still pending (the app's first screen, while it starts) would otherwise
+    // be animated along with the status bar: placeholders grew out of the top-left
+    // corner at launch.
+    static CFTimeInterval firstCall;
+    if (firstCall == 0) firstCall = CACurrentMediaTime();
+    if (window == nil || CACurrentMediaTime() - firstCall < 2.0 ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        [UIView performWithoutAnimation:update];
+        return;
+    }
+    [window layoutIfNeeded];
+    [UIView animateWithDuration:0.2 animations:update];
 }
 
 // The closed screen keeps the vertical bar's column (84 pt) out of the safe area,
@@ -178,16 +189,38 @@ static BOOL YTKACEInMiniplayer(UIView *view, UIView *root) {
     return NO;
 }
 
+BOOL YTKACEDuoInPanel(UIView *view);
+
+// Asked on every safe-area read: the stored choice, read at most once a second.
+static NSInteger YTKACECachedColumnScope(void) {
+    static NSInteger scope = -1;
+    static CFTimeInterval read;
+    if (scope < 0 || CACurrentMediaTime() - read > 1.0) { scope = YTKACEDuoColumnScope(); read = CACurrentMediaTime(); }
+    return scope;
+}
+
 static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
     UIEdgeInsets insets = ((UIEdgeInsets (*)(id, SEL))YTKACEOrigSafeAreaInsets)(self, _cmd);
     if (YTKACEVerticalBarOff && ![self isKindOfClass:UIWindow.class]) return YTKACETopForWatchPage(self, insets);
+    // A panel over Shorts (comments, description) on the closed screen: the tab bar
+    // is put away while it shows, so its rows reach the edge instead of stopping at
+    // the empty column. Panels on the watch page are covered below.
+    if ((insets.right >= DUOVerticalBarColumnWidth || insets.left >= DUOVerticalBarColumnWidth) &&
+        ![self isKindOfClass:UIWindow.class] && YTKACECachedColumnScope() != 3) {
+        UIWindow *window = self.window;
+        BOOL closed = window != nil && MAX(CGRectGetWidth(window.bounds), CGRectGetHeight(window.bounds)) < 800.0;
+        BOOL watchHandles = YTKACEReclaimedEdge != 0 && YTKACEReclaimRoot != nil && [self isDescendantOfView:YTKACEReclaimRoot];
+        if (closed && !watchHandles && YTKACEDuoInPanel(self)) {
+            if (insets.right >= DUOVerticalBarColumnWidth) insets.right -= DUOVerticalBarColumnWidth;
+            else insets.left -= DUOVerticalBarColumnWidth;
+            return insets;
+        }
+    }
     if (YTKACEReclaimedEdge == 0) return insets;
     BOOL isWindow = [self isKindOfClass:UIWindow.class];
     UIWindow *window = isWindow ? (UIWindow *)self : self.window;
     if (window == nil || window != YTKACEReclaimWindow) return insets;
-    static NSInteger scope = -1;
-    static CFTimeInterval scopeRead;
-    if (CACurrentMediaTime() - scopeRead > 1.0) { scope = YTKACEDuoColumnScope(); scopeRead = CACurrentMediaTime(); }
+    NSInteger scope = YTKACECachedColumnScope();
     BOOL give = YES;
     NSString *why = @"";
     if (isWindow) {

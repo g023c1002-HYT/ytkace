@@ -19,6 +19,11 @@
 #import "DuoKit.h"
 
 NSString * const YTKACEDuoTwoColumnFeedKey = @"YTKACE.Preference.Experimental.DuoTwoColumnFeed";
+// The suggestions under a video on the watch page, separately: there YouTube's list
+// doesn't place a second column yet (each row showed one video, left or right).
+NSString * const YTKACEDuoTwoColumnWatchKey = @"YTKACE.Preference.Experimental.DuoTwoColumnWatch";
+
+BOOL YTKACEDuoWatchExpanded(void);
 
 static NSMutableDictionary<NSString *, NSValue *> *YTKACEColumnOriginals;
 
@@ -49,28 +54,31 @@ static BOOL YTKACEClosedScreen(void) {
 
 // One column becomes two for a width that fits two (a closed-screen feed, not the
 // narrow pieces inside a cell).
-static NSInteger YTKACEAdjustColumns(NSInteger columns, CGFloat width, SEL selector) {
-    if (columns != 1 || width < 300.0 || width > 520.0) return columns;
-    if (!YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey) || !YTKACEClosedScreen()) return columns;
+static NSInteger YTKACEAdjustColumns(id receiver, NSInteger columns, CGFloat width, SEL selector) {
+    if (columns != 1 || width < 300.0 || width > 520.0 || !YTKACEClosedScreen()) return columns;
+    // The watch page open: its suggestions are what's being laid out.
+    const BOOL watch = YTKACEDuoWatchExpanded();
+    const BOOL on = YTKACEFeatureEnabled(watch ? YTKACEDuoTwoColumnWatchKey : YTKACEDuoTwoColumnFeedKey);
     static CFTimeInterval lastLog;
-    if (YTKACEDebugLogsEnabled() && CACurrentMediaTime() - lastLog > 2.0) {
+    if (YTKACEDebugLogsEnabled() && CACurrentMediaTime() - lastLog > 1.0) {
         lastLog = CACurrentMediaTime();
-        YTKACEDebugLog(@"duo-grid", @"%@ width=%.0f: 1 -> 2", NSStringFromSelector(selector), width);
+        YTKACEDebugLog(@"duo-grid", @"%@ %@ width=%.0f watch=%d: 1 -> %d", NSStringFromClass([receiver class]),
+                       NSStringFromSelector(selector), width, watch, on ? 2 : 1);
     }
-    return 2;
+    return on ? 2 : columns;
 }
 
 static NSInteger YTKACEColumnsWidthObjObj(id self, SEL _cmd, CGFloat width, id a, id b) {
     IMP original = YTKACEColumnOriginal(self, _cmd, object_isClass(self));
     NSInteger columns = original != NULL ? ((NSInteger (*)(id, SEL, CGFloat, id, id))original)(self, _cmd, width, a, b) : 1;
-    return YTKACEAdjustColumns(columns, width, _cmd);
+    return YTKACEAdjustColumns(self, columns, width, _cmd);
 }
 
 static NSInteger YTKACEColumnsWidthHeightObj(id self, SEL _cmd, CGFloat width, CGFloat height, id config) {
     IMP original = YTKACEColumnOriginal(self, _cmd, object_isClass(self));
     NSInteger columns = original != NULL
         ? ((NSInteger (*)(id, SEL, CGFloat, CGFloat, id))original)(self, _cmd, width, height, config) : 1;
-    return YTKACEAdjustColumns(columns, width, _cmd);
+    return YTKACEAdjustColumns(self, columns, width, _cmd);
 }
 
 static void YTKACEHookColumnMethods(Class cls, BOOL classMethods, NSDictionary<NSString *, NSArray *> *wanted) {
@@ -106,7 +114,8 @@ static void YTKACEHookColumnMethods(Class cls, BOOL classMethods, NSDictionary<N
 }
 
 void YTKACEInstallDuoTwoColumnFeedHooks(void) {
-    if (!DUOIsDuo() || !YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey)) return;
+    if (!DUOIsDuo() || (!YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey) &&
+                        !YTKACEFeatureEnabled(YTKACEDuoTwoColumnWatchKey))) return;
     YTKACEColumnOriginals = [NSMutableDictionary dictionary];
     NSDictionary<NSString *, NSArray *> *wanted = @{
         @"numberOfColumnsFromContainerWidth:containerLayoutConfig:responsiveContainerMapping:":
