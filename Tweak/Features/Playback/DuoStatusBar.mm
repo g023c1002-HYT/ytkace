@@ -231,7 +231,9 @@ static UIEdgeInsets YTKACESafeAreaInsets(UIView *self, SEL _cmd) {
         // Not by default: parts of the pages under the watch page (Home's feed, as it
         // refreshed while a new video played) laid out from the window's safe area and
         // kept the column until scrolled.
-        give = scope == 1 || scope == 2;
+        // Never, whatever the debug scope says (the "Win"/"Both" choices were left
+        // on by accident and brought this back).
+        give = NO;
         why = @"window";
     } else {
         UIView *root = YTKACEReclaimRoot;

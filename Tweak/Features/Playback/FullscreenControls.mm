@@ -71,21 +71,70 @@ static BOOL YTKACEWatchHasLensOverlay(id receiver) {
 // Landscape fullscreen on the closed Duo, held sideways while the phone itself is
 // upright: pulling down Notification Center and letting go made the system match the
 // phone again (portrait), and YouTube left fullscreen. While the app is inactive and
-// for a moment after, the screen stays the way it was.
+// for a moment after, the screen stays the way it was: every level UIKit asks (the
+// app, its root screen, the watch page) answers landscape, and requests to turn the
+// screen upright are dropped.
 static BOOL YTKACEHoldLandscape;
 static CFTimeInterval YTKACEHoldLandscapeUntil;
 
 static BOOL YTKACEHoldingLandscape(void) {
-    return YTKACEHoldLandscape && (YTKACEHoldLandscapeUntil == 0 || CACurrentMediaTime() < YTKACEHoldLandscapeUntil);
+    if (!YTKACEHoldLandscape) return NO;
+    if (YTKACEHoldLandscapeUntil != 0 && CACurrentMediaTime() >= YTKACEHoldLandscapeUntil) {
+        YTKACEHoldLandscape = NO;
+        YTKACEDebugLog(@"fullscreen", @"hold released");
+        return NO;
+    }
+    return YES;
+}
+
+static UIInterfaceOrientationMask YTKACEHeldMask(UIInterfaceOrientationMask mask, NSString *who) {
+    UIInterfaceOrientationMask held = mask & UIInterfaceOrientationMaskLandscape;
+    if (held == 0) held = UIInterfaceOrientationMaskLandscape;
+    static CFTimeInterval lastLog;
+    if (held != mask && CACurrentMediaTime() - lastLog > 0.3) {
+        lastLog = CACurrentMediaTime();
+        YTKACEDebugLog(@"fullscreen", @"hold: %@ asked, %lu -> %lu", who, (unsigned long)mask, (unsigned long)held);
+    }
+    return held;
+}
+
+static IMP OriginalAppOrientationsForWindow, OriginalDelegateOrientationsForWindow, OriginalRootOrientations;
+static IMP OriginalSceneGeometryRequest;
+
+static UIInterfaceOrientationMask YTKACEAppOrientationsForWindow(id receiver, SEL selector, UIWindow *window) {
+    UIInterfaceOrientationMask mask =
+        ((UIInterfaceOrientationMask (*)(id, SEL, id))OriginalAppOrientationsForWindow)(receiver, selector, window);
+    return YTKACEHoldingLandscape() ? YTKACEHeldMask(mask, @"app") : mask;
+}
+
+static UIInterfaceOrientationMask YTKACEDelegateOrientationsForWindow(id receiver, SEL selector, id app, UIWindow *window) {
+    UIInterfaceOrientationMask mask =
+        ((UIInterfaceOrientationMask (*)(id, SEL, id, id))OriginalDelegateOrientationsForWindow)(receiver, selector, app, window);
+    return YTKACEHoldingLandscape() ? YTKACEHeldMask(mask, @"delegate") : mask;
+}
+
+static UIInterfaceOrientationMask YTKACERootOrientations(id receiver, SEL selector) {
+    UIInterfaceOrientationMask mask = ((UIInterfaceOrientationMask (*)(id, SEL))OriginalRootOrientations)(receiver, selector);
+    return YTKACEHoldingLandscape() ? YTKACEHeldMask(mask, NSStringFromClass([receiver class])) : mask;
+}
+
+// Whoever asks the scene to turn upright while the hold is on (YouTube leaving
+// fullscreen because the phone is upright): not now.
+static void YTKACESceneGeometryRequest(id receiver, SEL selector, id preferences, void (^errorHandler)(NSError *)) {
+    if (YTKACEHoldingLandscape() && [preferences respondsToSelector:@selector(interfaceOrientations)]) {
+        UIInterfaceOrientationMask mask = ((UIInterfaceOrientationMask (*)(id, SEL))objc_msgSend)(preferences, @selector(interfaceOrientations));
+        if ((mask & UIInterfaceOrientationMaskLandscape) == 0) {
+            YTKACEDebugLog(@"fullscreen", @"hold: dropped scene request for %lu", (unsigned long)mask);
+            return;
+        }
+    }
+    ((void (*)(id, SEL, id, id))OriginalSceneGeometryRequest)(receiver, selector, preferences, errorHandler);
 }
 
 static UIInterfaceOrientationMask YTKACEWatchSupportedOrientations(id receiver, SEL selector) {
     UIInterfaceOrientationMask mask =
         ((UIInterfaceOrientationMask (*)(id, SEL))OriginalWatchSupportedOrientations)(receiver, selector);
-    if (YTKACEHoldingLandscape()) {
-        UIInterfaceOrientationMask held = mask & UIInterfaceOrientationMaskLandscape;
-        return held != 0 ? held : UIInterfaceOrientationMaskLandscape;
-    }
+    if (YTKACEHoldingLandscape()) return YTKACEHeldMask(mask, @"watch");
     // The watch layer also handles fullscreen without presenting a separate controller.
     if ((mask == UIInterfaceOrientationMaskLandscape || YTKACEWatchIsFullscreen(receiver)) &&
         !YTKACEWatchHasLensOverlay(receiver)) {
@@ -104,6 +153,10 @@ static void YTKACELegacyUpdateOrientations(id receiver, SEL selector, UIInterfac
 
 static void YTKACERequestFullscreenGeometry(id receiver, SEL selector, UIInterfaceOrientationMask mask,
                                            void (^errorHandler)(NSError *)) {
+    if (YTKACEHoldingLandscape() && (mask & UIInterfaceOrientationMaskLandscape) == 0) {
+        YTKACEDebugLog(@"fullscreen", @"hold: dropped watch request for %lu", (unsigned long)mask);
+        return;
+    }
     ((void (*)(id, SEL, UIInterfaceOrientationMask, void (^)(NSError *)))OriginalRequestFullscreenGeometry)(
         receiver, selector, YTKACEConstrainFullscreenLandscape(mask), errorHandler);
 }
@@ -273,7 +326,10 @@ static __weak id YTKACEInactiveFullscreenPlayer;
 
 static void YTKACEFullscreenWillResignActive(void) {
     YTKACEInactiveFullscreenVideo = nil;
-    YTKACEHoldLandscape = NO;
+    // Notification Center flips the app inactive and active more than once: a hold
+    // still on carries over to the next round.
+    if (YTKACEHoldingLandscape()) YTKACEHoldLandscapeUntil = 0;
+    else YTKACEHoldLandscape = NO;
     if (!DUOIsDuo()) return;
     id player = YTKACESponsorActiveController();
     id overlay = YTKACEMainOverlay(player);
@@ -292,7 +348,7 @@ static void YTKACEFullscreenWillResignActive(void) {
 static void YTKACEFullscreenDidBecomeActive(void) {
     // Let the hold go a moment after the app is back; the phone turned after that
     // still turns the screen as usual.
-    if (YTKACEHoldLandscape) YTKACEHoldLandscapeUntil = CACurrentMediaTime() + 1.5;
+    if (YTKACEHoldLandscape) YTKACEHoldLandscapeUntil = CACurrentMediaTime() + 2.5;
     NSString *videoID = YTKACEInactiveFullscreenVideo;
     YTKACEInactiveFullscreenVideo = nil;
     if (videoID.length == 0) return;
@@ -306,8 +362,12 @@ static void YTKACEFullscreenDidBecomeActive(void) {
             YTKACEDebugLog(@"fullscreen", @"active again, still fullscreen");
             return;
         }
+        // Left fullscreen anyway. Putting it back from an upright screen turned the
+        // screen sideways under a phone held upright, so only while still sideways.
         UIWindow *window = [strong isKindOfClass:UIViewController.class] ? ((UIViewController *)strong).viewIfLoaded.window : nil;
-        if (window != nil && !YTKACEDuoWindowIsClosed(window.bounds.size)) return;
+        BOOL sideways = window != nil && window.bounds.size.width > window.bounds.size.height;
+        YTKACEDebugLog(@"fullscreen", @"active again, fullscreen lost sideways=%d", sideways);
+        if (window == nil || !sideways || !YTKACEDuoWindowIsClosed(window.bounds.size)) return;
         YTKACEToggleFullscreen(strong, @"restore");
     });
 }
@@ -359,6 +419,23 @@ void YTKACEInstallFullscreenHooks(void) {
     }
 
     if (DUOIsDuo()) {
+        YTKACEInstallInstanceHook(@"UIApplication", @"supportedInterfaceOrientationsForWindow:",
+                                  (IMP)YTKACEAppOrientationsForWindow, &OriginalAppOrientationsForWindow);
+        YTKACEInstallInstanceHook(@"YTAppViewControllerImpl", @"supportedInterfaceOrientations",
+                                  (IMP)YTKACERootOrientations, &OriginalRootOrientations);
+        YTKACEInstallInstanceHook(@"UIWindowScene", @"requestGeometryUpdateWithPreferences:errorHandler:",
+                                  (IMP)YTKACESceneGeometryRequest, &OriginalSceneGeometryRequest);
+        // The app delegate, if it answers too (only once it exists).
+        void (^hookDelegate)(void) = ^{
+            id delegate = UIApplication.sharedApplication.delegate;
+            SEL sel = @selector(application:supportedInterfaceOrientationsForWindow:);
+            if (delegate != nil && [delegate respondsToSelector:sel]) {
+                YTKACEInstallInstanceHook(NSStringFromClass([delegate class]), NSStringFromSelector(sel),
+                                          (IMP)YTKACEDelegateOrientationsForWindow, &OriginalDelegateOrientationsForWindow);
+            }
+        };
+        hookDelegate();
+        dispatch_async(dispatch_get_main_queue(), hookDelegate);
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil
             queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { YTKACEFullscreenWillResignActive(); }];
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
