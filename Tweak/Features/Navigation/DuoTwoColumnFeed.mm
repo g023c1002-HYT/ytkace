@@ -19,9 +19,11 @@
 #import "DuoKit.h"
 
 NSString * const YTKACEDuoTwoColumnFeedKey = @"YTKACE.Preference.Experimental.DuoTwoColumnFeed";
-// The suggestions under a video on the watch page, separately: there YouTube's list
-// doesn't place a second column yet (each row showed one video, left or right).
-NSString * const YTKACEDuoTwoColumnWatchKey = @"YTKACE.Preference.Experimental.DuoTwoColumnWatch";
+// The suggestions under a video on the watch page are never changed: YouTube builds
+// that list item by item (each row kept one video) and pages in more with another path,
+// so a second column there can't work. The switch that tried it is gone, and a value
+// left stored by an older build is removed at launch.
+static NSString * const YTKACERetiredTwoColumnWatchKey = @"YTKACE.Preference.Experimental.DuoTwoColumnWatch";
 
 BOOL YTKACEDuoWatchExpanded(void);
 
@@ -58,10 +60,10 @@ static BOOL YTKACEClosedScreen(void) {
 static NSInteger YTKACEAdjustColumns(id receiver, NSInteger columns, CGFloat width, SEL selector) {
     if (columns != 1 || width < 300.0 || width > 520.0 || !YTKACEClosedScreen()) return columns;
     // The watch page open and given the bar's column (the full 466 pt): its
-    // suggestions. Home, laid out again under the open watch page (when the screen
-    // turned), still has the column taken off (382 pt).
+    // suggestions, left alone. Home, laid out again under the open watch page (when the
+    // screen turned), still has the column taken off (382 pt).
     const BOOL watch = YTKACEDuoWatchExpanded() && width > 430.0;
-    const BOOL on = YTKACEFeatureEnabled(watch ? YTKACEDuoTwoColumnWatchKey : YTKACEDuoTwoColumnFeedKey);
+    const BOOL on = !watch && YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey);
     static CFTimeInterval lastLog;
     if (YTKACEDebugLogsEnabled() && CACurrentMediaTime() - lastLog > 1.0) {
         lastLog = CACurrentMediaTime();
@@ -117,8 +119,8 @@ static void YTKACEHookColumnMethods(Class cls, BOOL classMethods, NSDictionary<N
 }
 
 void YTKACEInstallDuoTwoColumnFeedHooks(void) {
-    if (!DUOIsDuo() || (!YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey) &&
-                        !YTKACEFeatureEnabled(YTKACEDuoTwoColumnWatchKey))) return;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:YTKACERetiredTwoColumnWatchKey];
+    if (!DUOIsDuo() || !YTKACEFeatureEnabled(YTKACEDuoTwoColumnFeedKey)) return;
     YTKACEColumnOriginals = [NSMutableDictionary dictionary];
     NSDictionary<NSString *, NSArray *> *wanted = @{
         @"numberOfColumnsFromContainerWidth:containerLayoutConfig:responsiveContainerMapping:":

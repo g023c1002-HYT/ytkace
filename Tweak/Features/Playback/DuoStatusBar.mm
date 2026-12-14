@@ -718,11 +718,16 @@ void YTKACEDuoStatusBarPlayerLayout(UIView *player) {
         // change in the player's frame or the window's safe area.
         static NSString *last;
         UIWindow *window = player.window;
-        NSString *line = [NSString stringWithFormat:@"layout=%lld player=%@ safe=%@ window=%@ status=%d",
+        // What the watch page and the status bar report at the same moment: a jump of the
+        // player in open portrait (82 -> 40 -> 82) follows one of them.
+        UIViewController *watch = YTKACELastWatch;
+        CGFloat watchTop = watch.isViewLoaded ? watch.view.safeAreaInsets.top : -1;
+        CGFloat bar = window.windowScene.statusBarManager.statusBarFrame.size.height;
+        NSString *line = [NSString stringWithFormat:@"layout=%lld player=%@ safe=%@ window=%@ status=%d watchTop=%.0f sb=%.0f",
                           YTKACELastWatchLayout,
                           NSStringFromCGRect([player convertRect:player.bounds toView:window]),
                           NSStringFromUIEdgeInsets(window.safeAreaInsets),
-                          NSStringFromCGRect(window.bounds), YTKACEStatusHidden];
+                          NSStringFromCGRect(window.bounds), YTKACEStatusHidden, watchTop, bar];
         if (![line isEqualToString:last]) {
             last = line;
             YTKACEDebugLog(@"duo-layout", @"%@", line);

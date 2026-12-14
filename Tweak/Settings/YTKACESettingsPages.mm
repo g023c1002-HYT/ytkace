@@ -1583,8 +1583,7 @@ static NSArray *YTKACEFilterDeviceRows(NSArray *sections) {
             @"YTKACE.Preference.Player.AutoFullscreenDuoOpenOnly",
             @"YTKACE.Preference.Player.FullscreenOnUnfold",
             @"YTKACE.Preference.Player.DuoAvoidCameraHole",
-            @"YTKACE.Preference.Experimental.DuoTwoColumnFeed",
-            @"YTKACE.Preference.Experimental.DuoTwoColumnWatch"
+            @"YTKACE.Preference.Experimental.DuoTwoColumnFeed"
         ]];
     }
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) {
@@ -1860,10 +1859,7 @@ static NSDictionary *YTKACEExperimentalDefinition(void) {
         @[
             YTKACEToggleDetail(@"iPhone Duo Two-Column Feed",
                 @"On the closed screen, Home and other feeds show two videos per row instead of one. Takes effect after reopening the app.",
-                @"YTKACE.Preference.Experimental.DuoTwoColumnFeed"),
-            YTKACEToggleDetail(@"iPhone Duo Two-Column Suggestions",
-                @"Suggestions under a video on the closed screen also show two per row. Still unfinished: some rows show only one video. Takes effect after reopening the app.",
-                @"YTKACE.Preference.Experimental.DuoTwoColumnWatch")
+                @"YTKACE.Preference.Experimental.DuoTwoColumnFeed")
         ]
     ], @[@""]);
 }
