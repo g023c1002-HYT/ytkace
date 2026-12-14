@@ -341,6 +341,13 @@ static void YTKACEFullscreenWillResignActive(void) {
     if (window != nil && window.bounds.size.width > window.bounds.size.height) {
         YTKACEHoldLandscape = YES;
         YTKACEHoldLandscapeUntil = 0;
+        // The system keeps its own copy of what the app supports and turned the screen
+        // upright from that copy on return, without asking again: hand it the held one
+        // now. It stays until YouTube next updates it (leaving fullscreen does).
+        if (@available(iOS 16.0, *)) {
+            [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+            YTKACEDebugLog(@"fullscreen", @"hold: told the system landscape only");
+        }
     }
     YTKACEDebugLog(@"fullscreen", @"inactive while fullscreen video=%@", YTKACEInactiveFullscreenVideo);
 }

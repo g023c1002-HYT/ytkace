@@ -40,14 +40,15 @@ static IMP YTKACEColumnOriginal(id receiver, SEL selector, BOOL classMethod) {
 
 // The closed screen: a Duo window whose longest side is under 800 pt (the same test
 // as FullscreenControls.mm).
+// Asked from the scene's own size, not a key window: at launch there is no key window
+// yet, the first layout came out one column, and the switch to two a moment later was
+// animated (placeholders grew out of the top-left corner).
 static BOOL YTKACEClosedScreen(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            if (!window.isKeyWindow) continue;
-            CGSize size = window.bounds.size;
-            return MAX(size.width, size.height) < 800.0;
-        }
+        CGSize size = ((UIWindowScene *)scene).coordinateSpace.bounds.size;
+        if (size.width <= 0 || size.height <= 0) continue;
+        return MAX(size.width, size.height) < 800.0;
     }
     return NO;
 }

@@ -459,9 +459,59 @@ static void YTKACEDuoPanelChanged(UIView *panel) {
     YTKACEScheduleDuoTabs(bar);
 }
 
+// A panel over Shorts on the closed screen spans the window, but YouTube lays its
+// content out to the Shorts player's width (the window less the bar's column), leaving
+// an empty strip on the right while the tab bar is away. The outermost views that stop
+// exactly at the column are widened to the panel's edge; their own layout follows.
+static void YTKACEDuoStretchPanel(UIView *panel) {
+    UIWindow *window = panel.window;
+    if (window == nil) return;
+    CGSize size = window.bounds.size;
+    if (MAX(size.width, size.height) >= 800.0) return;
+    const CGFloat column = DUOVerticalBarColumnWidth;
+    if (window.safeAreaInsets.right < column - 1.0) return;
+    CGRect inWindow = [panel convertRect:panel.bounds toView:window];
+    if (CGRectGetMaxX(inWindow) < size.width - 1.0) return;
+    const CGFloat width = CGRectGetWidth(panel.bounds);
+    const CGFloat short_ = width - column;
+
+    static NSHashTable *dumped;
+    if (dumped == nil) dumped = [NSHashTable weakObjectsHashTable];
+    BOOL dump = YTKACEDebugLogsEnabled() && ![dumped containsObject:panel];
+    if (dump) [dumped addObject:panel];
+    NSMutableString *tree = dump ? [NSMutableString string] : nil;
+
+    NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:panel];
+    NSMutableArray<NSNumber *> *depths = [NSMutableArray arrayWithObject:@0];
+    NSUInteger visited = 0, stretched = 0;
+    while (queue.count > 0 && visited < 300) {
+        UIView *view = queue.firstObject; [queue removeObjectAtIndex:0];
+        NSInteger depth = depths.firstObject.integerValue; [depths removeObjectAtIndex:0];
+        visited++;
+        CGRect frame = [view convertRect:view.bounds toView:panel];
+        if (tree != nil && depth <= 5 && CGRectGetWidth(frame) > 100) {
+            [tree appendFormat:@"\n%*s%@ %@", (int)depth, "", NSStringFromClass(view.class), NSStringFromCGRect(frame)];
+        }
+        if (view != panel && !view.hidden && CGRectGetMinX(frame) < 24.0 &&
+            fabs(CGRectGetMaxX(frame) - short_) < 2.0 && CGRectGetWidth(frame) > 200.0 &&
+            [view.superview convertRect:view.superview.bounds toView:panel].size.width >= width - 1.0) {
+            CGRect f = view.frame;
+            f.size.width += column;
+            view.frame = f;
+            stretched++;
+            continue;
+        }
+        if (depth >= 6) continue;
+        for (UIView *sub in view.subviews) { [queue addObject:sub]; [depths addObject:@(depth + 1)]; }
+    }
+    if (tree != nil) YTKACEDebugLog(@"duo-panel", @"tree width=%.0f stretched=%lu%@", width, (unsigned long)stretched, tree);
+    else if (stretched > 0) YTKACEDebugLog(@"duo-panel", @"stretched %lu view(s)", (unsigned long)stretched);
+}
+
 static void YTKACEPanelLayout(UIView *self, SEL _cmd) {
     ((void (*)(id, SEL))YTKACEOrigPanelLayout)(self, _cmd);
     YTKACEDuoPanelChanged(self);
+    YTKACEDuoStretchPanel(self);
 }
 
 static void YTKACEPanelMoveToWindow(UIView *self, SEL _cmd) {
