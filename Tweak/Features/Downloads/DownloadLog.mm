@@ -1,4 +1,5 @@
 #import "DownloadLog.h"
+#import <os/log.h>
 
 
 
@@ -152,9 +153,26 @@ static void YTKACEFlushLog(void) {
     }
 }
 
+// With debug logs on, each line also goes to the system log, so it can be read live
+// from a Mac (pymobiledevice3 syslog live) without copying the log out of the app.
+static os_log_t YTKACESystemLog(void) {
+    static os_log_t log;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ log = os_log_create("com.ytkace", "debug"); });
+    return log;
+}
+
 static void YTKACEWriteLogLine(NSString *identifier, NSString *message) {
     CFAbsoluteTime time = CFAbsoluteTimeGetCurrent();
     if (message.length > 4096) message = [message substringToIndex:4096];
+    if (YTKACEDebugLogsEnabled()) {
+        // Long lines (view dumps) in pieces: the system log cuts a message at about 1 KB.
+        NSString *tag = identifier.length == 0 ? @"download" : identifier;
+        for (NSUInteger offset = 0; offset < message.length; offset += 900) {
+            NSString *part = [message substringWithRange:NSMakeRange(offset, MIN((NSUInteger)900, message.length - offset))];
+            os_log(YTKACESystemLog(), "YTKACE [%{public}@] %{public}@", tag, part);
+        }
+    }
     dispatch_async(YTKACEDownloadLogQueue(), ^{
         NSString *body = [NSString stringWithFormat:@"[%@] %@",
                           identifier.length == 0 ? @"download" : identifier, message];
