@@ -1,3 +1,4 @@
+#import "../Downloads/DownloadLog.h"
 #import "../../YTKACE.h"
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
@@ -166,7 +167,16 @@ static CGFloat YTKACEResultsSearchHeight(UIView *container) {
 static UIView *YTKACETopGlassCompanion(UIView *container) {
     for (UIView *sibling in container.superview.subviews) {
         if (sibling == container || sibling.hidden || sibling.alpha <= 0.01) continue;
-        if (sibling.tag == 0x59544B50 || [sibling viewWithTag:0x59544B50] != nil) return sibling;
+        if (sibling.tag == 0x59544B50 || [sibling viewWithTag:0x59544B50] != nil) {
+            // Only a button with its icon: an empty one only stretched the pill.
+            UIButton *button = sibling.tag == 0x59544B50 ? (UIButton *)sibling : (UIButton *)[sibling viewWithTag:0x59544B50];
+            if ([button isKindOfClass:UIButton.class] && [button imageForState:UIControlStateNormal] == nil) continue;
+            YTKACEDebugLog(@"topglass", @"companion %@ in %@ frame=%@ window=%@", NSStringFromClass(sibling.class),
+                           NSStringFromClass(container.superview.class),
+                           NSStringFromCGRect([sibling convertRect:sibling.bounds toView:nil]),
+                           NSStringFromClass(container.window.rootViewController.class));
+            return sibling;
+        }
     }
     return nil;
 }

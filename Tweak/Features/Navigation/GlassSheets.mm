@@ -106,12 +106,25 @@ static void YTKACEClearSheetBackgrounds(UIView *view, UIView *sheet, UIView *gla
     }
 }
 
+// Text has to stay readable over a playing video: glass under rows gets a frost of
+// the page's own background, as iOS's own menus and sheets do over busy content.
+static UIColor *YTKACEReadableGlassTint(void) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+            ? [UIColor colorWithWhite:0.08 alpha:0.62]
+            : [UIColor colorWithWhite:1.0 alpha:0.70];
+    }];
+}
+
 static UIVisualEffect *YTKACESheetGlassEffect(void) {
     Class effectClass = NSClassFromString(@"UIGlassEffect");
     SEL styleSelector = NSSelectorFromString(@"effectWithStyle:");
-    return [effectClass respondsToSelector:styleSelector]
+    id effect = [effectClass respondsToSelector:styleSelector]
         ? ((id (*)(id, SEL, NSInteger))objc_msgSend)(effectClass, styleSelector, 0)
         : [effectClass new];
+    SEL setTint = NSSelectorFromString(@"setTintColor:");
+    if ([effect respondsToSelector:setTint]) ((void (*)(id, SEL, id))objc_msgSend)(effect, setTint, YTKACEReadableGlassTint());
+    return effect;
 }
 
 static void YTKACEClearShadows(UIView *view, UIView *stop) {
@@ -236,7 +249,7 @@ static void YTKACEFitNativeSheet(UIViewController *sheet) {
     SEL dimmingGetter = NSSelectorFromString(@"dimmingView");
     UIView *dimming = [sheet respondsToSelector:dimmingGetter] ? ((id (*)(id, SEL))objc_msgSend)(sheet, dimmingGetter) : nil;
     if ([dimming isKindOfClass:UIView.class]) dimming.hidden = YES;
-    sheet.view.backgroundColor = UIColor.clearColor;
+    sheet.view.backgroundColor = YTKACEReadableGlassTint();
     UIView *panel = YTKACESheetPanel(sheet);
     if (panel == nil) return;
     UIView *painted = objc_getAssociatedObject(panel, YTKACESheetGlassAssociation);
@@ -315,9 +328,10 @@ static void YTKACEFitNativeSheet(UIViewController *sheet) {
         if (queue.count < 300) [queue addObjectsFromArray:view.subviews];
     }
 
-    for (UIView *view = panel; view != nil && view != sheet.view.superview; view = view.superview) {
+    for (UIView *view = panel; view != nil && view != sheet.view; view = view.superview) {
         view.backgroundColor = UIColor.clearColor;
     }
+    sheet.view.backgroundColor = YTKACEReadableGlassTint();
 }
 
 // YouTube's content height (its rows).
@@ -423,8 +437,9 @@ static BOOL YTKACEMakeNativeSheet(UIViewController *sheet) {
         // Runtime calls: the CI SDK predates these APIs.
         SEL pageSizing = NSSelectorFromString(@"setPrefersPageSizing:");
         if ([native respondsToSelector:pageSizing]) ((void (*)(id, SEL, BOOL))objc_msgSend)(native, pageSizing, NO);
-        // Let the sheet's own glass show through YouTube's panel.
-        sheet.view.backgroundColor = UIColor.clearColor;
+        // The sheet's own glass shows through YouTube's panel, frosted so the rows stay
+        // readable over a playing video.
+        sheet.view.backgroundColor = YTKACEReadableGlassTint();
         objc_setAssociatedObject(sheet, YTKACENativeSheetAssociation, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Some sheets load first (Share shows a spinner): grow the sheet when YouTube's content arrives.
         __block CGFloat lastHeight = YTKACENativeSheetHeight(sheet);
@@ -1523,6 +1538,7 @@ static void YTKACEReadHeaderTexts(id node, NSMutableArray<NSString *> *texts, NS
     for (id child in ((id (*)(id, SEL))objc_msgSend)(node, subnodes)) YTKACEReadHeaderTexts(child, texts, depth + 1);
 }
 
+
 static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *source) {
     UIWindow *window = source.window ?: sheet.view.window;
     // The card as drawn (the controller's view has padding around it).
@@ -1575,6 +1591,20 @@ static BOOL YTKACEPresentNativeMenuForSheet(UIViewController *sheet, UIView *sou
         }
     }
     button.frame = [window convertRect:strip toView:menuHost];
+    // A small control (the player's gear, a ⋯ button): hang the menu from the control
+    // itself, as native menus do, so it grows out of the button and shrinks back into it.
+    CGRect sourceFrame = [source convertRect:source.bounds toView:nil];
+    BOOL control = CGRectGetWidth(sourceFrame) <= 88.0 && CGRectGetHeight(sourceFrame) <= 88.0 &&
+        CGRectGetWidth(sourceFrame) > 0.0 && CGRectGetHeight(sourceFrame) > 0.0;
+    if (control) button.frame = [source convertRect:source.bounds toView:menuHost];
+    // Over the video, menus use the dark look, as the system's own video player does.
+    for (UIView *view = source; view != nil; view = view.superview) {
+        NSString *name = NSStringFromClass(view.class);
+        if ([name containsString:@"PlayerOverlay"] || [name isEqualToString:@"YTPlayerView"]) {
+            button.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+            break;
+        }
+    }
     // Keep YouTube's row order even when iOS opens the menu upward.
     if (@available(iOS 16.0, *)) button.preferredMenuElementOrder = UIContextMenuConfigurationElementOrderFixed;
     if (elements.count == 0) return NO;

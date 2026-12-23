@@ -19,9 +19,13 @@ static IMP YTKACEOrigSetWatchViewLayout;
 static NSString *const YTKACEMiniplayerPiPKey = @"YTKACE.Preference.Playback.MiniplayerPiPDisabled";
 static __weak id YTKACEWatchLayer;
 
+void YTKACEDuoWatchLayoutChanged(id watch, long long layout);
+
 static void YTKACESetWatchViewLayout(id self, SEL _cmd, long long layout) {
     ((void (*)(id, SEL, long long))YTKACEOrigSetWatchViewLayout)(self, _cmd, layout);
     YTKACEWatchLayer = self;
+    // DuoStatusBar.mm follows the watch page from here (a method is hooked once).
+    YTKACEDuoWatchLayoutChanged(self, layout);
     YTKACEDebugLog(@"pip", @"watch layout=%lld", layout);
 }
 

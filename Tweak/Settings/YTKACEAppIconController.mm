@@ -102,7 +102,10 @@ void YTKACEPresentAppIconMenu(UIViewController *presenter, void (^changed)(void)
     Class actionClass = NSClassFromString(@"YTActionSheetAction");
     SEL makeAction = NSSelectorFromString(@"actionWithTitle:iconImage:style:handler:");
     id sheet = [actionClass respondsToSelector:makeAction] ? YTKACEMakeSheet(nil, nil) : nil;
-    if (sheet == nil) return;
+    if (sheet == nil) {
+        YTKACEDownloadLog(@"icon", @"no sheet (action class %@)", actionClass != Nil ? @"found" : @"missing");
+        return;
+    }
     NSString *current = YTKACECurrentIconKey();
     NSArray<NSString *> *keys = [@[@""] arrayByAddingObjectsFromArray:YTKACEAlternateIconKeys()];
     NSMutableDictionary<NSString *, UIImage *> *images = [NSMutableDictionary dictionary];
@@ -111,15 +114,35 @@ void YTKACEPresentAppIconMenu(UIViewController *presenter, void (^changed)(void)
         images[title] = YTKACEIconRowImage(key, [key isEqualToString:current]);
         dispatch_block_t pick = ^{
             UIApplication *app = UIApplication.sharedApplication;
+            YTKACEDownloadLog(@"icon", @"picked %@ (current %@, supports=%d)", key.length ? key : @"default",
+                              YTKACECurrentIconKey(), app.supportsAlternateIcons);
             if ([YTKACECurrentIconKey() isEqualToString:key]) return;
-            [app setAlternateIconName:key.length ? key : nil completionHandler:^(NSError *error) {
-                YTKACEDownloadLog(@"icon", @"set %@ error=%@", key.length ? key : @"default",
-                                  error.localizedDescription ?: @"none");
-                if (error == nil) {
-                    [NSUserDefaults.standardUserDefaults setObject:key forKey:YTKACEPickedIconKey];
-                }
-                if (changed != nil) dispatch_async(dispatch_get_main_queue(), changed);
-            }];
+            // Asked while the sheet was still closing, iOS dropped the change without
+            // calling back: wait until it has gone, and try once more if iOS says no.
+            __block NSInteger attempts = 0;
+            __block void (^apply)(void);
+            void (^applyBlock)(void) = ^{
+                attempts++;
+                [UIApplication.sharedApplication setAlternateIconName:key.length ? key : nil
+                                                     completionHandler:^(NSError *error) {
+                    YTKACEDownloadLog(@"icon", @"set %@ attempt %ld error=%@", key.length ? key : @"default",
+                                      (long)attempts, error != nil ? error.description : @"none");
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (error == nil) {
+                            [NSUserDefaults.standardUserDefaults setObject:key forKey:YTKACEPickedIconKey];
+                        } else if (attempts < 2) {
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
+                                           dispatch_get_main_queue(), apply);
+                            return;
+                        }
+                        apply = nil;
+                        if (changed != nil) changed();
+                    });
+                }];
+            };
+            apply = applyBlock;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), apply);
         };
         // This constructor can turn off YouTube's automatic icon tint, so the icons keep their colours.
         SEL coloured = NSSelectorFromString(@"actionWithTitle:titleColor:iconImage:iconColor:"
@@ -133,5 +156,7 @@ void YTKACEPresentAppIconMenu(UIViewController *presenter, void (^changed)(void)
         if ([sheet respondsToSelector:addAction]) ((void (*)(id, SEL, id))objc_msgSend)(sheet, addAction, action);
     }
     YTKACESetSheetRowImages(images);
+    YTKACEDownloadLog(@"icon", @"menu with %lu icon(s), current %@", (unsigned long)keys.count,
+                      current.length ? current : @"default");
     YTKACEShowSheet(sheet, presenter);
 }

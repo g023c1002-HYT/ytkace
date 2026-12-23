@@ -16,6 +16,7 @@
 // docs/duo-playbook/tab-bar-on-vertical-bar.md.
 #import "DuoKit.h"
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 
 static const CGFloat DUOTabIconSide = 24;
@@ -167,6 +168,82 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 
 @end
 
+#pragma mark - Showing and hiding
+
+// The system tab bar slides off its edge and back, the way bars move in native
+// apps: the vertical bar to the side, the bottom bar down. UITabBarController's
+// own setTabBarHidden:animated: doesn't move the Duo's vertical bar, so the host
+// view slides instead, on a spring.
+static BOOL DUOTabBarIsShown(UITabBarController *controller) {
+    return controller.isViewLoaded && !controller.view.hidden &&
+        CGAffineTransformIsIdentity(controller.view.transform);
+}
+
+// The app's first screen is still being laid out for a moment after launch; a slide
+// then took that layout along (placeholders grew out of the top-left corner).
+static CFTimeInterval DUOLaunchTime;
+__attribute__((constructor)) static void DUORecordLaunch(void) { DUOLaunchTime = CACurrentMediaTime(); }
+
+static BOOL DUOStillLaunching(UIView *view) {
+    return view.window == nil || CACurrentMediaTime() - DUOLaunchTime < 3.0 ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+}
+
+static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BOOL shown) {
+    UIView *view = controller.view;
+    if (DUOStillLaunching(view)) {
+        controller.tabBar.userInteractionEnabled = shown;
+        view.transform = CGAffineTransformIdentity;
+        view.alpha = 1.0;
+        view.hidden = !shown;
+        return;
+    }
+    // Flush pending layout first, so only the slide is animated.
+    [view.window layoutIfNeeded];
+    // On the Duo the tabs are drawn in the system's vertical bar, which kept taking
+    // taps after the bar was put away. Put away, the tab bar takes none.
+    controller.tabBar.userInteractionEnabled = shown;
+    CGFloat distance = DUOVerticalBarColumnWidth + 16.0;
+    CGAffineTransform away = edge == 2 ? CGAffineTransformMakeTranslation(distance, 0)
+        : edge == 1 ? CGAffineTransformMakeTranslation(-distance, 0)
+        : CGAffineTransformMakeTranslation(0, 120.0);
+    static __weak UIView *leaving;
+    if (shown) {
+        // A picture still sliding out gives way to the real bar.
+        [leaving removeFromSuperview];
+        if (view.hidden) {
+            view.transform = away;
+            view.alpha = 1.0;
+            view.hidden = NO;
+        }
+        if (CGAffineTransformIsIdentity(view.transform)) return;
+        [UIView animateWithDuration:0.45 delay:0.0 usingSpringWithDamping:0.86 initialSpringVelocity:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                         animations:^{ view.transform = CGAffineTransformIdentity; } completion:nil];
+    } else {
+        // A picture of the bar slides away and the real one is hidden at once, so
+        // whatever the system does to the real bar meanwhile (with the vertical bar
+        // turned off it becomes a bottom bar) never shows.
+        UIView *picture = view.superview != nil ? [view snapshotViewAfterScreenUpdates:NO] : nil;
+        if (picture != nil) {
+            [leaving removeFromSuperview];
+            picture.userInteractionEnabled = NO;
+            picture.bounds = view.bounds;
+            picture.center = view.center;
+            picture.transform = view.transform;
+            [view.superview insertSubview:picture aboveSubview:view];
+            leaving = picture;
+        }
+        view.hidden = YES;
+        view.transform = CGAffineTransformIdentity;
+        if (picture == nil) return;
+        [UIView animateWithDuration:0.3 delay:0.0 usingSpringWithDamping:1.0 initialSpringVelocity:0.0
+                            options:UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{ picture.transform = away; }
+                         completion:^(__unused BOOL finished) { [picture removeFromSuperview]; }];
+    }
+}
+
 #pragma mark - Mirrored tab bar
 
 @interface DUOMirroredTabBar () <UITabBarControllerDelegate, UIPopoverPresentationControllerDelegate>
@@ -198,7 +275,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 }
 
 - (BOOL)showing {
-    return self.controller.parentViewController != nil && !self.controller.view.hidden;
+    return self.controller.parentViewController != nil && DUOTabBarIsShown(self.controller);
 }
 
 - (UIView *)hostView {
@@ -261,9 +338,15 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
         }
     }
 
-    controller.view.hidden = NO;
+    DUOSetTabBarShown(controller, edge, YES);
     DUOReserveColumn(controller, window, edge);
-    if (!CGRectEqualToRect(controller.view.frame, root.view.bounds)) controller.view.frame = root.view.bounds;
+    // Bounds and center, not frame: the frame is undefined while the view slides (transform).
+    CGRect rootBounds = root.view.bounds;
+    if (!CGSizeEqualToSize(controller.view.bounds.size, rootBounds.size)) {
+        controller.view.bounds = CGRectMake(0, 0, CGRectGetWidth(rootBounds), CGRectGetHeight(rootBounds));
+    }
+    CGPoint middle = CGPointMake(CGRectGetMidX(rootBounds), CGRectGetMidY(rootBounds));
+    if (!CGPointEqualToPoint(controller.view.center, middle)) controller.view.center = middle;
     if (root.view.subviews.lastObject != controller.view) [root.view bringSubviewToFront:controller.view];
     if (edge != 0) [self rebuildIfNoVerticalBar];
     return YES;
@@ -279,7 +362,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
         self.rebuildScheduled = NO;
         UITabBarController *controller = self.controller;
         UIViewController *root = controller.parentViewController;
-        if (root == nil || controller.view.hidden || DUOVerticalBarEdge(controller.view.window) == 0) return;
+        if (root == nil || !DUOTabBarIsShown(controller) || DUOVerticalBarEdge(controller.view.window) == 0) return;
         for (UIView *outer in controller.view.subviews) {
             for (UIView *view in outer.subviews) {
                 if ([NSStringFromClass(view.class) containsString:@"FloatingBarContainer"]) return;
@@ -308,7 +391,15 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 }
 
 - (void)hide {
-    if (self.controller.isViewLoaded) self.controller.view.hidden = YES;
+    if (!DUOTabBarIsShown(self.controller)) return;
+    DUOSetTabBarShown(self.controller, DUOVerticalBarEdge(self.controller.view.window), NO);
+}
+
+// A tap that still reaches a put-away bar (the system's vertical bar keeps its
+// buttons' places) selects nothing.
+- (BOOL)tabBarController:(UITabBarController *)tabBarController
+    shouldSelectViewController:(UIViewController *)viewController {
+    return DUOTabBarIsShown(tabBarController);
 }
 
 // Tabs the system moved under "More": those without a button of their own.
@@ -388,6 +479,7 @@ static void DUOReserveColumn(UIViewController *host, UIWindow *window, NSInteger
 
 - (void)tabBarController:(UITabBarController *)tabBarController
     didSelectViewController:(UIViewController *)viewController {
+    if (!DUOTabBarIsShown(tabBarController)) return;
     NSUInteger index = [tabBarController.viewControllers indexOfObject:viewController];
     if (index != NSNotFound && self.selectHandler) self.selectHandler(index);
 }

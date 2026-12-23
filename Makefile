@@ -92,6 +92,7 @@ YTKACE_FILES = \
 	Tweak/Features/Onboarding/UpdateCheck.mm \
 	Tweak/Features/Navigation/TabBarHooks.mm \
 	Tweak/Features/Navigation/DuoTabBar.mm \
+	Tweak/Features/Navigation/DuoTwoColumnFeed.mm \
 	Vendor/DuoKit/DuoKit.m \
 	Vendor/DuoKit/DuoMirroredTabBar.m \
 	Vendor/DuoKit/DuoDeskPosture.m \

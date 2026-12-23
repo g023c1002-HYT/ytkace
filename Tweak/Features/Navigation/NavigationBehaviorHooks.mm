@@ -3,6 +3,7 @@
 #import "../../Runtime/Hooking.h"
 #import "../../Runtime/Preferences.h"
 #import "../../UI/Notice.h"
+#import "../Downloads/DownloadLog.h"
 
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
@@ -87,7 +88,19 @@ static IMP YTKACEStatusOriginal(id receiver, SEL selector) {
     return NULL;
 }
 
+BOOL YTKACEDuoStatusBarShouldHide(void);
+
 static BOOL YTKACEPrefersStatusHidden(id receiver, SEL selector) {
+    if (YTKACEDuoStatusBarShouldHide()) {
+        static NSMutableSet<NSString *> *logged;
+        if (logged == nil) logged = [NSMutableSet set];
+        NSString *name = NSStringFromClass([receiver class]);
+        if (![logged containsObject:name]) {
+            [logged addObject:name];
+            YTKACEDebugLog(@"duo-status", @"asked %@", name);
+        }
+        return YES;
+    }
     if (YTKACEFeatureEnabled(@"YTKACE.Preference.Navigation.StatusBarHidden")) {
         return YES;
     }
