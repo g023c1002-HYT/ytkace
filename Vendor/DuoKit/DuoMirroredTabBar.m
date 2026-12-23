@@ -397,10 +397,6 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
 
 // A tap that still reaches a put-away bar (the system's vertical bar keeps its
 // buttons' places) selects nothing.
-- (BOOL)tabBarController:(UITabBarController *)tabBarController
-    shouldSelectViewController:(UIViewController *)viewController {
-    return DUOTabBarIsShown(tabBarController);
-}
 
 // Tabs the system moved under "More": those without a button of their own.
 - (BOOL)isOverflowIndex:(NSUInteger)index {
@@ -470,6 +466,8 @@ static void DUOSetTabBarShown(UITabBarController *controller, NSInteger edge, BO
 
 - (BOOL)tabBarController:(UITabBarController *)tabBarController
     shouldSelectViewController:(UIViewController *)viewController {
+    // A bar slid away (under a watch page or a panel) takes no taps.
+    if (!DUOTabBarIsShown(tabBarController)) return NO;
     if (viewController == tabBarController.moreNavigationController) {
         [self showOverflowMenu];
         return NO;
