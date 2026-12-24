@@ -499,6 +499,13 @@ static void YTKACEDumpWatchViews(UIViewController *watch) {
 }
 
 // Called from ShortsPiP.mm's setWatchViewLayout: hook.
+// Fullscreen, or on the way there (FullscreenControls.mm's landscape hold asks).
+BOOL YTKACEDuoWatchInFullscreenLayout(void) {
+    return YTKACELastWatch != nil && YTKACELastWatchLayout == 3;
+}
+
+void YTKACEFullscreenLayoutSettled(long long layout);
+
 void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
     if (!DUOIsDuo() || ![watchObject isKindOfClass:UIViewController.class]) return;
     UIViewController *watch = (UIViewController *)watchObject;
@@ -506,6 +513,7 @@ void YTKACEDuoWatchLayoutChanged(id watchObject, long long layout) {
     YTKACELastWatch = watch;
     YTKACELastWatchLayout = layout;
     YTKACEPreTransitionLayout = -1;
+    YTKACEFullscreenLayoutSettled(layout);
     if (wasExpanded && !YTKACEDuoWatchExpanded()) YTKACECollapseTime = CACurrentMediaTime();
     if (layout == 2 && YTKACEDebugLogsEnabled()) {
         __weak UIViewController *weakDump = watch;
